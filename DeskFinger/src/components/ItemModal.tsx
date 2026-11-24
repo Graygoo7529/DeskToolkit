@@ -22,6 +22,7 @@ export default function ItemModal({ title, initial, showEnabled, onSave, onClose
   const [path, setPath] = useState(initial?.path ?? "");
   const [args, setArgs] = useState(initial?.args ?? "");
   const [shell, setShell] = useState<ShellKind>(initial?.shell ?? "cmd");
+  const [loadProfile, setLoadProfile] = useState(initial?.loadProfile ?? false);
   const [keepOpen, setKeepOpen] = useState(initial?.keepOpen ?? true);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [error, setError] = useState("");
@@ -68,6 +69,7 @@ export default function ItemModal({ title, initial, showEnabled, onSave, onClose
       path: finalPath,
       args: kind === "app" ? args.trim() : "",
       shell: kind === "command" ? shell : "cmd",
+      loadProfile: kind === "command" && shell === "powershell" && loadProfile,
       keepOpen: kind === "command" ? keepOpen : true,
       enabled: showEnabled ? enabled : true,
     });
@@ -151,6 +153,16 @@ export default function ItemModal({ title, initial, showEnabled, onSave, onClose
           <span className="field-hint dim">
             批处理类命令（conda activate、npm 等）会自动以 call 方式调用，保证逐条按序执行、窗口不中断
           </span>
+          {shell === "powershell" && (
+            <label className="field field-inline">
+              <input
+                type="checkbox"
+                checked={loadProfile}
+                onChange={(e) => setLoadProfile(e.target.checked)}
+              />
+              <span>加载 PowerShell 配置文件</span>
+            </label>
+          )}
           <label className="field field-inline">
             <input type="checkbox" checked={keepOpen} onChange={(e) => setKeepOpen(e.target.checked)} />
             <span>执行完保持终端窗口打开</span>

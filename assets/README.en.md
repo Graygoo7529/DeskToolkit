@@ -77,7 +77,7 @@ The projects use Tauri, React, TypeScript, and Rust. Development and release bui
 | Project | Development port | Install dependencies |
 | --- | ---: | --- |
 | APIConfig | 1430 | `pnpm install --frozen-lockfile` |
-| DeskFinger | 1431 | `npm ci` |
+| DeskFinger | 1431 | `pnpm install --frozen-lockfile` |
 | 2FAuth | 1432 | `pnpm install --frozen-lockfile` |
 | DeskAuth | 1433 | `pnpm install --frozen-lockfile` |
 | DeskTodo | 1442 | `pnpm install --frozen-lockfile` |
@@ -96,7 +96,7 @@ To build the Windows application and installer, run this in the relevant project
 pnpm tauri build
 ```
 
-For DeskFinger, if you installed dependencies with npm, use `npm run tauri -- build`. If PowerShell blocks `pnpm.ps1`, use `pnpm.cmd` instead. Build outputs are stored in the project's `src-tauri/target/release/` directory, with installers under `src-tauri/target/release/bundle/`. Dependency caches in `target` can be cleared; keep the `.exe` files and installers you intend to distribute.
+If PowerShell blocks `pnpm.ps1`, use `pnpm.cmd` instead. Build outputs are stored in the project's `src-tauri/target/release/` directory, with installers under `src-tauri/target/release/bundle/`. Dependency caches in `target` can be cleared; keep the `.exe` files and installers you intend to distribute.
 
 GitHub Actions runs a combination of frontend builds, interaction tests, Rust formatting checks, and Rust tests for the configured projects. See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the exact checks. APIConfig's Rust query tests use local mock servers and do not connect to real providers. The [APIConfig README (Chinese)](../APIConfig/README.md) also explains the Windows socket handling used by these tests.
 

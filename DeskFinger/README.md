@@ -11,6 +11,7 @@ DeskFinger 是一个用于管理桌面项目、快速启动项、一键启动流
 - 快速启动支持点击打开、手动添加、编辑、移除、加入一键启动、自由排序、按名称排序、按类型分组，以及卡片/列表两种视图。
 - 一键启动支持按顺序执行多个已启用动作，可单独启用/禁用、上移/下移、立即执行、编辑或移除动作。
 - 终端命令启动项支持 CMD 和 PowerShell，多行命令会按顺序执行，并可选择执行完成后保留终端窗口。
+- PowerShell 启动项可勾选「加载 PowerShell 配置文件」，以使用配置文件中初始化的环境（例如 fnm）。该选项默认关闭。
 - 应用程序启动项支持启动参数；网页启动项会在缺少协议时自动补全 `https://`。
 - 每个项目带独立 Markdown 文档目录，默认创建 `看板.md`；支持新建、读取、编辑、自动保存、手动保存、重命名、删除。
 - Markdown 文档支持编辑、分屏和预览模式，预览使用 GitHub Flavored Markdown。
@@ -20,10 +21,10 @@ DeskFinger 是一个用于管理桌面项目、快速启动项、一键启动流
 
 ## 开发与构建
 
-需要 Node.js、pnpm、Rust stable MSVC 工具链、Visual Studio C++ 构建工具和 WebView2 Runtime。当前项目保留 `package-lock.json`，安装前端依赖使用：
+需要 Node.js、pnpm、Rust stable MSVC 工具链、Visual Studio C++ 构建工具和 WebView2 Runtime。安装前端依赖：
 
 ```powershell
-npm ci
+pnpm install --frozen-lockfile
 ```
 
 Tauri 开发和构建统一使用：

@@ -55,7 +55,7 @@ export default function QuickLaunchPanel({ project, onChange, notify }: PanelPro
         continue;
       }
       const kind = inferKind(path, fsKind);
-      items.push({ id: uid(), kind, name: dropItemName(path, kind), path, args: "", shell: "cmd", keepOpen: true, enabled: true });
+      items.push({ id: uid(), kind, name: dropItemName(path, kind), path, args: "", shell: "cmd", loadProfile: false, keepOpen: true, enabled: true });
     }
     if (items.length > 0) {
       onChange({ ...project, quickLinks: [...project.quickLinks, ...items] });

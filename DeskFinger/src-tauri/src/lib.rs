@@ -34,6 +34,9 @@ pub struct LaunchItem {
     /// 终端类型：cmd | powershell（仅 kind 为 command 时有意义）
     #[serde(default = "default_shell")]
     pub shell: String,
+    /// 是否加载 PowerShell 配置文件
+    #[serde(default)]
+    pub load_profile: bool,
     /// 执行完是否保持终端窗口打开（仅 kind 为 command 时有意义）
     #[serde(default = "default_enabled")]
     pub keep_open: bool,
@@ -167,7 +170,13 @@ fn delete_project(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 fn launch_item(app: AppHandle, item: LaunchItem) -> Result<(), String> {
     match item.kind.as_str() {
-        "command" => launch_terminal(&app, &item.path, &item.shell, item.keep_open),
+        "command" => launch_terminal(
+            &app,
+            &item.path,
+            &item.shell,
+            item.keep_open,
+            item.load_profile,
+        ),
         "app" => {
             // .lnk 快捷方式本身不是可执行文件，交给系统 Shell 解析并启动目标
             if item.path.to_ascii_lowercase().ends_with(".lnk") {
@@ -217,6 +226,7 @@ fn launch_terminal(
     command: &str,
     shell: &str,
     keep_open: bool,
+    load_profile: bool,
 ) -> Result<(), String> {
     let lines: Vec<&str> = command
         .lines()
@@ -252,9 +262,11 @@ fn launch_terminal(
             ps.push_str("\r\n");
         }
         std::fs::write(&ps_path, ps).map_err(|e| format!("写入脚本失败: {e}"))?;
+        let profile_flag = if load_profile { "" } else { " -NoProfile" };
         script.push_str(&format!(
-            "powershell{} -NoProfile -ExecutionPolicy Bypass -File \"{}\"\r\n",
+            "powershell{}{} -ExecutionPolicy Bypass -File \"{}\"\r\n",
             if keep_open { " -NoExit" } else { "" },
+            profile_flag,
             ps_path.to_string_lossy()
         ));
     } else {
@@ -314,6 +326,7 @@ fn launch_terminal(
     command: &str,
     _shell: &str,
     _keep_open: bool,
+    _load_profile: bool,
 ) -> Result<(), String> {
     let joined = join_command_lines(command, "; ")?;
     let script = format!(
@@ -333,6 +346,7 @@ fn launch_terminal(
     command: &str,
     _shell: &str,
     _keep_open: bool,
+    _load_profile: bool,
 ) -> Result<(), String> {
     let joined = join_command_lines(command, " && ")?;
     for term in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {

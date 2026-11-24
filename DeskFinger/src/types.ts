@@ -13,6 +13,8 @@ export interface LaunchItem {
   args: string;
   /** 终端类型，仅 kind 为 command 时有意义 */
   shell: ShellKind;
+  /** 是否加载 PowerShell 配置文件 */
+  loadProfile: boolean;
   /** 执行完是否保持终端窗口打开，仅 kind 为 command 时有意义 */
   keepOpen: boolean;
   enabled: boolean;

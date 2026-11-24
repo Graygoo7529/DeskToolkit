@@ -24,7 +24,7 @@ export default function OneClickPanel({ project, onChange, notify }: PanelProps)
       const fsKind = await api.pathKind(path).catch(() => "missing" as const);
       if (fsKind === "missing") continue;
       const kind = inferKind(path, fsKind);
-      added.push({ id: uid(), kind, name: dropItemName(path, kind), path, args: "", shell: "cmd", keepOpen: true, enabled: true });
+      added.push({ id: uid(), kind, name: dropItemName(path, kind), path, args: "", shell: "cmd", loadProfile: false, keepOpen: true, enabled: true });
     }
     if (added.length > 0) {
       onChange({ ...project, oneClick: [...items, ...added] });
