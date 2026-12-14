@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { State, Scene, ProbeTask, ProbeResult, InspectionInput, ApiAccount, ApiProbeResult, ApiEndpoint, QuotaInput, ApiProbeProfile, ProxySettings } from './types'
+import type { State, Scene, ProbeTask, ProbeResult, InspectionInput, ApiAccount, ApiProbeResult, ApiEndpoint, QuotaInput, ApiProbeProfile, ProxySettings, ProxyMode } from './types'
 
 export const getState = () => invoke<State>('get_state')
 export const saveProxySettings = (settings: ProxySettings) => invoke<State>('save_proxy_settings', { settings })
@@ -9,8 +9,16 @@ export const saveHome = (originalName: string | null, name: string, location: st
 
 export const deleteHome = (name: string) => invoke<State>('delete_home', { name })
 
-export const saveProvider = (originalName: string | null, name: string, url: string, key: string) =>
-  invoke<State>('save_provider', { originalName, name, url, key })
+export const getProviderKey = (scene: Scene, name: string) =>
+  invoke<string>('get_provider_key', { scene, name })
+
+export const saveProvider = (
+  originalName: string | null,
+  name: string,
+  url: string,
+  key: string,
+  proxyMode: ProxyMode = 'global',
+) => invoke<State>('save_provider', { originalName, name, url, key, proxyMode })
 
 export const deleteProvider = (name: string) => invoke<State>('delete_provider', { name })
 
@@ -27,7 +35,8 @@ export const saveClaudeProvider = (
   name: string,
   url: string,
   key: string,
-) => invoke<State>('save_claude_provider', { originalName, name, url, key })
+  proxyMode: ProxyMode = 'global',
+) => invoke<State>('save_claude_provider', { originalName, name, url, key, proxyMode })
 
 export const deleteClaudeProvider = (name: string) =>
   invoke<State>('delete_claude_provider', { name })
@@ -61,8 +70,16 @@ export const createQuotaProfile = (input: QuotaProfileDraft) => invoke<ApiProbeP
 export const getApiAccounts = () => invoke<ApiAccount[]>('get_api_accounts')
 export const getApiAccountKey = (id: string) => invoke<string>('get_api_account_key', { id })
 export const openExternalUrl = (url: string) => invoke<void>('open_external_url', { url })
-export const saveApiAccount = (originalName: string | null, name: string, kind: 'subscription' | 'direct', endpoints: ApiEndpoint[], quota: QuotaInput, key: string, consoleUrl: string) =>
-  invoke<ApiAccount[]>('save_api_account', { originalName, name, kind, endpoints, quota, key, consoleUrl })
+export const saveApiAccount = (
+  originalName: string | null,
+  name: string,
+  kind: 'subscription' | 'direct',
+  endpoints: ApiEndpoint[],
+  quota: QuotaInput,
+  key: string,
+  consoleUrl: string,
+  proxyMode: ProxyMode = 'global',
+) => invoke<ApiAccount[]>('save_api_account', { originalName, name, kind, endpoints, quota, key, consoleUrl, proxyMode })
 export const deleteApiAccount = (name: string) => invoke<ApiAccount[]>('delete_api_account', { name })
 export const reorderApiAccounts = (names: string[]) => invoke<ApiAccount[]>('reorder_api_accounts', { names })
 export const probeApiAccount = (id: string) => invoke<ApiProbeResult>('probe_api_account', { id })

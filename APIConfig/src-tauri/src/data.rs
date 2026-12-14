@@ -62,6 +62,8 @@ pub struct Provider {
     pub key: String,
     #[serde(default)]
     pub color: String,
+    #[serde(default, skip_serializing_if = "crate::network::ProxyMode::is_global")]
+    pub proxy_mode: crate::network::ProxyMode,
     #[serde(default)]
     pub inspection: crate::inspection::InspectionSettings,
 }
@@ -96,6 +98,8 @@ pub struct ApiAccount {
     pub key: String,
     #[serde(default)]
     pub color: String,
+    #[serde(default, skip_serializing_if = "crate::network::ProxyMode::is_global")]
+    pub proxy_mode: crate::network::ProxyMode,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -634,6 +638,7 @@ pub fn prepare_dir(dir: &Path) -> Result<(), String> {
                 console_url: "https://platform.kimi.com/".into(),
                 key: kimi.account.key.clone(),
                 color: "#9CA9FF".into(),
+                proxy_mode: crate::network::ProxyMode::Global,
                 url: String::new(),
                 anthropic_url: String::new(),
                 declared_models: vec![],

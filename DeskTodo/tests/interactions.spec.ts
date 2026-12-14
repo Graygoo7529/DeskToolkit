@@ -28,6 +28,7 @@ test("first launch is one inbox and paper with a compact reading surface", async
   await expect(page.getByText("保持流动")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "复制 note", exact: true })).toHaveCount(0);
   await page.screenshot({ path: "test-results/desktodo-main.png" });
+  await page.screenshot({ path: "C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots/desktodo-main.png" });
   expect(errors).toEqual([]);
 });
 
@@ -269,3 +270,133 @@ test("dragging folders and notes persists their order without switching the acti
   await expect(folders).toHaveCount(1);
   await expect(tabs).toHaveText(["Second", "First"]);
 });
+
+const REVIEW_DIR = "C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots";
+
+test("todo IME composition & paired Chinese brackets, drag reorder, collapse, and link popover work cleanly", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await start(page);
+  await setMarkdown(
+    page,
+    "# 研究路线图\n\n访问 [TinySoul 文档](https://tinysoul.example/docs) 查看架构。\n\n## 今日推进\n\n```todo\n- [ ] 第一项任务 https://example.com/spec\n- [ ] 第二项任务\n- [x] 已归档事项\n```\n\n## 代码示例\n\n```ts\nconst answer: number = 42;\n```",
+  );
+
+  const paper = page.getByRole("region", { name: "待办纸", exact: true });
+  const firstInput = paper.getByRole("textbox", { name: "待办内容 1", exact: true });
+
+  // 1. 待办行内中文 IME 组合输入、连打两个括号并移入括号内继续拼音输入：不混入 ' 分隔符，且光标稳定不跳到行尾
+  await firstInput.click();
+  await firstInput.fill("");
+  await firstInput.dispatchEvent("compositionstart", { data: "dai'ban" });
+  await page.keyboard.insertText("待办事项");
+  await firstInput.dispatchEvent("compositionend", { data: "待办事项" });
+  await page.keyboard.type("（）");
+  await expect(firstInput).toHaveValue("待办事项（）");
+  await page.keyboard.press("ArrowLeft");
+  await firstInput.dispatchEvent("compositionstart", { data: "zhong'dian" });
+  await page.keyboard.insertText("重点");
+  await firstInput.dispatchEvent("compositionend", { data: "重点" });
+  // 若组合结束时光标未被重置到行尾，继续输入感叹号将精确落在括号内部
+  await page.keyboard.insertText("！");
+  await expect(firstInput).toHaveValue("待办事项（重点！）");
+
+  // 2. 待办顺序可排序（Alt+ArrowDown & 拖拽句柄）以及收起已完成 / 整块折叠展开
+  await paper.locator(".sortable-item").first().press("Alt+ArrowDown");
+  await expect(paper.getByRole("textbox").first()).toHaveValue("第二项任务");
+  await paper.getByRole("button", { name: "收起已完成" }).click();
+  await expect(paper.getByRole("textbox")).toHaveCount(2);
+  await paper.getByRole("button", { name: /展开已完成/ }).click();
+  await expect(paper.getByRole("textbox")).toHaveCount(3);
+  await paper.getByRole("button", { name: "折叠待办纸", exact: true }).click();
+  await expect(paper.getByRole("textbox")).toHaveCount(0);
+  await paper.getByRole("button", { name: "展开待办纸", exact: true }).click();
+  await expect(paper.getByRole("textbox")).toHaveCount(3);
+
+  // 3. 网页链接点击后弹出悬浮详情框并可一键复制链接
+  await page.locator(".note-document a", { hasText: "TinySoul 文档" }).click();
+  const linkPop = page.getByRole("dialog", { name: "链接详情" });
+  await expect(linkPop).toBeVisible();
+  await expect(linkPop).toContainText("https://tinysoul.example/docs");
+  await linkPop.getByRole("button", { name: "复制链接", exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://tinysoul.example/docs");
+  await page.keyboard.press("Escape");
+
+  // 4. 悬浮大纲与按标题段复制 Markdown
+  const outline = page.getByRole("complementary", { name: "悬浮文档大纲" });
+  await outline.hover();
+  await expect(page.getByRole("navigation", { name: "章节大纲列表" })).toBeVisible();
+  await page.getByRole("button", { name: "固定大纲", exact: true }).click();
+  await page.getByRole("button", { name: "复制章节 代码示例", exact: true }).click();
+  const copiedSection = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedSection).toContain("## 代码示例");
+  expect(copiedSection).toContain("const answer: number = 42;");
+  expect(copiedSection).not.toContain("今日推进");
+
+  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-editor-outline.png` });
+});
+
+test("global vs current-folder search prioritizes title matches and /launch block manages & reorders items", async ({ page }) => {
+  await start(page);
+  const title = page.getByRole("textbox", { name: "便签标题", exact: true });
+  await title.fill("常规记录");
+  await setMarkdown(page, "正文里提到了 架构蓝图 关键词。");
+
+  // 新建第二个便签夹，创建标题直接命中的便签
+  await page.getByRole("button", { name: "新建 note 夹", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note 夹名称", exact: true }).fill("研发设计");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await title.fill("架构蓝图总览");
+  await setMarkdown(page, "这是设计正文。");
+
+  // 切回第一个夹，测试全局搜索标题优先排序与跨夹跳转
+  await page.locator(".folder").first().click();
+  await page.getByRole("button", { name: "切换为全局搜索", exact: true }).click();
+  await page.getByRole("textbox", { name: "搜索当前 note 夹", exact: true }).fill("架构蓝图");
+  const dropdown = page.getByRole("listbox", { name: "全局搜索结果" });
+  await expect(dropdown).toBeVisible();
+  const options = dropdown.getByRole("option");
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toContainText("架构蓝图总览");
+  await expect(options.first()).toContainText("标题命中");
+  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-global-search.png` });
+  await options.first().click();
+  await expect(title).toHaveValue("架构蓝图总览");
+
+  // 用 / 唤出并插入启动台（/launch），添加文件夹与终端命令并排序、折叠持久化
+  const body = page.getByRole("textbox", { name: "便签正文", exact: true });
+  await body.locator("p").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  const slashMenu = page.getByRole("menu", { name: "插入内容" });
+  await expect(slashMenu).toBeVisible();
+  await page.getByRole("menuitem", { name: /启动台/ }).click();
+
+  const launch = page.getByRole("region", { name: "启动台", exact: true });
+  await expect(launch).toBeVisible();
+  await launch.getByRole("button", { name: "添加启动项", exact: true }).click();
+  let dialog = page.getByRole("dialog");
+  await dialog.getByLabel("启动项名称").fill("DeskToolkit 仓库");
+  await dialog.getByLabel("启动目标路径").fill("D:\\project\\DeskToolkit");
+  await dialog.getByRole("button", { name: "保存启动项", exact: true }).click();
+
+  await launch.getByRole("button", { name: "添加启动项", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  await dialog.getByRole("group", { name: "启动项类型" }).getByRole("button", { name: "命令", exact: true }).click();
+  await dialog.getByLabel("启动项名称").fill("启动开发服务");
+  await dialog.getByLabel("终端命令内容").fill("cd D:\\project\\DeskToolkit\npnpm dev");
+  await dialog.getByRole("group", { name: "终端类型" }).getByRole("button", { name: "PowerShell", exact: true }).click();
+  await dialog.getByRole("button", { name: "保存启动项", exact: true }).click();
+
+  await expect(launch.locator(".launch-card")).toHaveCount(2);
+  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-launch-block.png` });
+
+  // 键盘/拖拽排序启动项并校验 Markdown 往返持久化
+  await launch.locator(".sortable-item").last().press("Alt+ArrowUp");
+  await expect(launch.locator(".launch-card strong")).toHaveText(["启动开发服务", "DeskToolkit 仓库"]);
+  const md = await raw(page);
+  expect(md).toContain("```launch");
+  expect(md).toContain("command | 启动开发服务");
+  expect(md).toContain("powershell,keep");
+});
+

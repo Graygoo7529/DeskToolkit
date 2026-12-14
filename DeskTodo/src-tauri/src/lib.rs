@@ -3,7 +3,9 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -77,6 +79,287 @@ struct Session {
 }
 struct StorageLock(Mutex<Option<Session>>);
 mod store;
+
+fn default_true() -> bool {
+    true
+}
+fn default_shell() -> String {
+    "cmd".into()
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchItemInput {
+    pub kind: String,
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default = "default_shell")]
+    pub shell: String,
+    #[serde(default)]
+    pub load_profile: bool,
+    #[serde(default = "default_true")]
+    pub keep_open: bool,
+}
+
+fn split_command_args(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in raw.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn encode_windows_ansi(text: &str) -> Vec<u8> {
+    extern "system" {
+        fn WideCharToMultiByte(
+            code_page: u32,
+            dw_flags: u32,
+            lp_wide_char_str: *const u16,
+            cch_wide_char: i32,
+            lp_multi_byte_str: *mut u8,
+            cb_multi_byte: i32,
+            lp_default_char: *const i8,
+            lp_used_default_char: *mut i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.is_empty() {
+        return Vec::new();
+    }
+    unsafe {
+        let len = WideCharToMultiByte(
+            CP_ACP,
+            0,
+            wide.as_ptr(),
+            wide.len() as i32,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        );
+        if len <= 0 {
+            return text.as_bytes().to_vec();
+        }
+        let mut buf = vec![0u8; len as usize];
+        let written = WideCharToMultiByte(
+            CP_ACP,
+            0,
+            wide.as_ptr(),
+            wide.len() as i32,
+            buf.as_mut_ptr(),
+            len,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        );
+        if written <= 0 {
+            return text.as_bytes().to_vec();
+        }
+        buf.truncate(written as usize);
+        buf
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn cleanup_old_scripts(dir: &Path) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let is_old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| now.saturating_sub(d.as_secs()) > 86_400)
+                .unwrap_or(false);
+            if is_old {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_terminal(
+    app: &AppHandle,
+    command: &str,
+    shell: &str,
+    keep_open: bool,
+    load_profile: bool,
+) -> Result<(), String> {
+    let lines: Vec<&str> = command
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return Err("终端命令内容不能为空".into());
+    }
+    let dir = std::env::temp_dir().join("desktodo-launch");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建临时脚本目录失败: {e}"))?;
+    cleanup_old_scripts(&dir);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+
+    let mut script = String::new();
+    if shell.eq_ignore_ascii_case("powershell") {
+        let ps_path = dir.join(format!("launch-{stamp}.ps1"));
+        let mut ps = String::from("\u{feff}");
+        for line in &lines {
+            ps.push_str(line);
+            ps.push_str("\r\n");
+        }
+        fs::write(&ps_path, ps).map_err(|e| format!("写入 PowerShell 脚本失败: {e}"))?;
+        let profile_flag = if load_profile { "" } else { " -NoProfile" };
+        script.push_str(&format!(
+            "powershell{}{} -ExecutionPolicy Bypass -File \"{}\"\r\n",
+            if keep_open { " -NoExit" } else { "" },
+            profile_flag,
+            ps_path.to_string_lossy()
+        ));
+    } else {
+        for line in &lines {
+            if line.len() >= 5 && line[..5].eq_ignore_ascii_case("call ") {
+                script.push_str(line);
+            } else {
+                script.push_str("call ");
+                script.push_str(line);
+            }
+            script.push_str("\r\n");
+        }
+        if keep_open {
+            script.push_str("cmd /K\r\n");
+        }
+    }
+
+    let cmd_path = dir.join(format!("launch-{stamp}.cmd"));
+    let encoded = encode_windows_ansi(&script);
+    fs::write(&cmd_path, &encoded).map_err(|e| format!("写入启动脚本失败: {e}"))?;
+    app.opener()
+        .open_path(cmd_path.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("打开终端失败: {e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn launch_terminal(
+    _app: &AppHandle,
+    command: &str,
+    _shell: &str,
+    _keep_open: bool,
+    _load_profile: bool,
+) -> Result<(), String> {
+    let joined = command
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" && ");
+    if joined.is_empty() {
+        return Err("终端命令内容不能为空".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            "tell application \"Terminal\" to do script \"{}\"",
+            joined.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        return Command::new("osascript")
+            .args(["-e", &script])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("打开终端失败: {e}"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        for term in ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"] {
+            if Command::new(term)
+                .args(["-e", &format!("sh -c '{joined}; exec sh'")])
+                .spawn()
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Err("未找到可用的终端模拟器".into())
+    }
+}
+
+pub fn infer_path_kind(path: &Path) -> &'static str {
+    if path.is_dir() {
+        return "folder";
+    }
+    if path.is_file() {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            let lower = ext.to_ascii_lowercase();
+            if matches!(lower.as_str(), "exe" | "lnk" | "bat" | "cmd" | "appref-ms") {
+                return "app";
+            }
+        }
+        return "file";
+    }
+    "missing"
+}
+
+#[tauri::command]
+fn path_kind(path: String) -> String {
+    infer_path_kind(Path::new(path.trim())).into()
+}
+
+#[tauri::command]
+fn launch_item(app: AppHandle, item: LaunchItemInput) -> Result<(), String> {
+    let target = item.path.trim();
+    if target.is_empty() {
+        return Err("启动目标不能为空".into());
+    }
+    match item.kind.as_str() {
+        "command" => launch_terminal(&app, target, &item.shell, item.keep_open, item.load_profile),
+        "web" => app
+            .opener()
+            .open_url(target, None::<&str>)
+            .map_err(|e| format!("打开网页失败: {e}")),
+        "app" => {
+            if target.to_ascii_lowercase().ends_with(".lnk") {
+                return app
+                    .opener()
+                    .open_path(target, None::<&str>)
+                    .map_err(|e| format!("启动快捷方式失败: {e}"));
+            }
+            let mut cmd = Command::new(target);
+            let args = split_command_args(&item.args);
+            if !args.is_empty() {
+                cmd.args(args);
+            }
+            cmd.spawn()
+                .map(|_| ())
+                .map_err(|e| format!("启动应用失败: {e}"))
+        }
+        _ => app
+            .opener()
+            .open_path(target, None::<&str>)
+            .map_err(|e| format!("打开路径失败: {e}")),
+    }
+}
 
 fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
@@ -217,8 +500,41 @@ pub fn run() {
             save_workspace,
             preserve_and_reload,
             open_note_file,
-            open_data_dir
+            open_data_dir,
+            launch_item,
+            path_kind
         ])
         .run(tauri::generate_context!())
         .expect("error while running DeskTodo");
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn splits_quoted_and_plain_arguments() {
+        assert_eq!(
+            split_command_args(r#"--reuse-window "D:\My Project\dsp lab" --goto main.rs"#),
+            vec![
+                "--reuse-window",
+                r"D:\My Project\dsp lab",
+                "--goto",
+                "main.rs"
+            ]
+        );
+    }
+
+    #[test]
+    fn infers_folder_app_and_document_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(infer_path_kind(dir.path()), "folder");
+        let exe = dir.path().join("tool.exe");
+        fs::write(&exe, b"stub").unwrap();
+        assert_eq!(infer_path_kind(&exe), "app");
+        let doc = dir.path().join("notes.md");
+        fs::write(&doc, b"# hello").unwrap();
+        assert_eq!(infer_path_kind(&doc), "file");
+        assert_eq!(infer_path_kind(&dir.path().join("nope.txt")), "missing");
+    }
 }

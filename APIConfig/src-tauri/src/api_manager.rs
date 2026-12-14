@@ -22,6 +22,7 @@ pub struct ApiAccountView {
     pub endpoints: Vec<ApiEndpointView>,
     pub quota: crate::quota::Settings,
     pub console_url: String,
+    pub proxy_mode: crate::network::ProxyMode,
 }
 
 #[derive(Serialize)]
@@ -84,6 +85,7 @@ fn view(account: &data::ApiAccount) -> ApiAccountView {
             profile: account.quota.profile.clone(),
         },
         console_url: account.console_url.clone(),
+        proxy_mode: account.proxy_mode,
     }
 }
 fn views(app: &AppHandle) -> Result<Vec<ApiAccountView>, String> {
@@ -117,6 +119,7 @@ pub fn save_api_account(
     quota: crate::quota::Input,
     key: String,
     console_url: String,
+    proxy_mode: Option<crate::network::ProxyMode>,
 ) -> Result<Vec<ApiAccountView>, String> {
     let _guard = data::lock()?;
     let mut accounts = data::load_api_accounts(&app)?;
@@ -186,6 +189,7 @@ pub fn save_api_account(
         console_url: console_url.into(),
         key: resolved_key,
         color: String::new(),
+        proxy_mode: proxy_mode.unwrap_or_default(),
         url: String::new(),
         anthropic_url: String::new(),
         declared_models: vec![],
@@ -201,6 +205,9 @@ pub fn save_api_account(
             .find(|a| a.name == original)
             .ok_or("原 API 不存在，请刷新后重试")?;
         account.color = old.color.clone();
+        if proxy_mode.is_none() {
+            account.proxy_mode = old.proxy_mode;
+        }
         accounts.retain(|a| a.name != original);
     }
     api_probe::validate_account(&account)?;
@@ -254,7 +261,7 @@ pub async fn probe_api_account(app: AppHandle, id: String) -> Result<ApiProbeRes
             .find(|a| a.name == name)
             .ok_or("API 不存在，请刷新后重试")?
     };
-    let proxy = data::load_proxy_settings(&app)?;
+    let proxy = data::load_proxy_settings(&app)?.resolve(account.proxy_mode);
     let mut model_sets = Vec::new();
     for endpoint in &account.endpoints {
         model_sets.push(api_probe::ProtocolModels {
@@ -295,7 +302,7 @@ pub async fn check_api_model(
             .find(|a| a.name == name)
             .ok_or("API 不存在，请刷新后重试")?
     };
-    let proxy = data::load_proxy_settings(&app)?;
+    let proxy = data::load_proxy_settings(&app)?.resolve(account.proxy_mode);
     let protocol = api_probe::parse_protocol(&protocol).ok_or("未知接口协议")?;
     let endpoint = account
         .endpoints

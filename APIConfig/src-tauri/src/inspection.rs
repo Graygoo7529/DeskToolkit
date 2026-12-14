@@ -628,6 +628,7 @@ mod tests {
             name: "fixture".into(),
             url,
             key: "fixture-token".into(),
+            proxy_mode: crate::network::ProxyMode::Global,
             inspection: Default::default(),
         }
     }

@@ -1,7 +1,8 @@
-//! Shared HTTP client construction for all APIConfig network operations.
+//! Shared HTTP client construction for all DeskAPI network operations.
 //!
-//! The proxy is an application-level setting.  Keeping client construction in
-//! one place makes the Codex, Claude and API Probe paths obey the same switch.
+//! Supports both the global regional proxy switch and per-provider / per-account
+//! `ProxyMode` overrides (`global` | `on` | `off`), explicitly calling `.no_proxy()`
+//! when direct connection is active so OS-wide proxy variables do not leak in.
 use reqwest::{Client, Proxy};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -14,6 +15,21 @@ fn default_enabled() -> bool {
 
 fn default_proxy_url() -> String {
     DEFAULT_PROXY_URL.into()
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    #[default]
+    Global,
+    On,
+    Off,
+}
+
+impl ProxyMode {
+    pub fn is_global(&self) -> bool {
+        matches!(self, Self::Global)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +61,20 @@ impl ProxySettings {
         Self {
             enabled: false,
             ..Self::default()
+        }
+    }
+
+    pub fn resolve(&self, mode: ProxyMode) -> Self {
+        match mode {
+            ProxyMode::Global => self.clone(),
+            ProxyMode::On => Self {
+                enabled: true,
+                ..self.clone()
+            },
+            ProxyMode::Off => Self {
+                enabled: false,
+                ..self.clone()
+            },
         }
     }
 
@@ -91,6 +121,8 @@ pub fn client(settings: &ProxySettings, user_agent: &'static str) -> Result<Clie
     if let Some(url) = settings.effective_url() {
         builder = builder
             .proxy(Proxy::all(url).map_err(|_| "代理地址无效，无法创建网络连接".to_string())?);
+    } else {
+        builder = builder.no_proxy();
     }
     builder
         .build()
@@ -128,5 +160,25 @@ mod tests {
             https_proxys: String::new(),
         };
         assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn per_provider_proxy_mode_overrides_global_switch() {
+        let global_off = ProxySettings {
+            enabled: false,
+            https_proxy: "http://127.0.0.1:7897".into(),
+            https_proxys: String::new(),
+        };
+        assert!(global_off
+            .resolve(ProxyMode::Global)
+            .effective_url()
+            .is_none());
+        assert_eq!(
+            global_off.resolve(ProxyMode::On).effective_url(),
+            Some("http://127.0.0.1:7897")
+        );
+
+        let global_on = ProxySettings::default();
+        assert!(global_on.resolve(ProxyMode::Off).effective_url().is_none());
     }
 }

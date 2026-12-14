@@ -5,8 +5,21 @@ export const desktop = isTauri();
 export interface StorageState { dataDir: string | null; suggestedDir: string }
 export interface Loaded { dataDir: string; workspace: Workspace }
 export interface ViewState { clusterId: string; noteId: string; scrollTop: number; source: boolean }
+export type LaunchKind = "folder" | "app" | "file" | "web" | "command";
+export type ShellKind = "cmd" | "powershell";
+export interface LaunchItemPayload {
+  kind: LaunchKind;
+  name: string;
+  path: string;
+  args: string;
+  shell: ShellKind;
+  loadProfile: boolean;
+  keepOpen: boolean;
+}
+
 const VIEW_STATE_KEY = "desktodo-view-v1";
 const BROWSER_PATH = "浏览器本地存储";
+
 export async function getStorageState(): Promise<StorageState> {
   if (desktop) return invoke("get_state");
   return { dataDir: localStorage.getItem("desktodo-browser-ready") ? BROWSER_PATH : null, suggestedDir: BROWSER_PATH };
@@ -32,8 +45,6 @@ export async function persist(path: string, workspace: Workspace) {
   if (desktop) await invoke("save_workspace", { path, workspace });
   else localStorage.setItem(CACHE_KEY, JSON.stringify(workspace));
 }
-// Browser localStorage is synchronous, so it can be used as the unload fallback
-// when the page is closed before the asynchronous debounce has fired.
 export function persistSync(workspace: Workspace) {
   try { if (!desktop) localStorage.setItem(CACHE_KEY, JSON.stringify(workspace)); } catch { /* The unload path must not block the browser from closing. */ }
 }
@@ -59,6 +70,50 @@ export async function browseDirectory(): Promise<string | null> {
   const chosen = await open({ directory: true, multiple: false, title: "选择 DeskTodo 数据目录" });
   return typeof chosen === "string" ? chosen : null;
 }
+export async function browseLaunchTarget(kind: "folder" | "app" | "file"): Promise<string | null> {
+  if (!desktop) return null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const chosen = await open({
+    directory: kind === "folder",
+    multiple: false,
+    title: kind === "folder" ? "选择文件夹" : kind === "app" ? "选择应用程序或快捷方式" : "选择文档或脚本文件",
+  });
+  return typeof chosen === "string" ? chosen : null;
+}
+export async function detectPathKind(path: string): Promise<"folder" | "app" | "file"> {
+  if (desktop) {
+    try {
+      const detected = await invoke<string>("path_kind", { path });
+      if (detected === "folder" || detected === "app" || detected === "file") return detected;
+    } catch {
+      /* Fallback to extension heuristic */
+    }
+  }
+  const clean = path.trim().replace(/[\\/]+$/, "");
+  if (/\.(exe|lnk|bat|cmd|appref-ms)$/i.test(clean)) return "app";
+  if (/\.[a-z0-9]{1,8}$/i.test(clean.split(/[\\/]/).pop() || "")) return "file";
+  return "folder";
+}
+export async function launchResource(item: LaunchItemPayload): Promise<void> {
+  if (desktop) {
+    await invoke("launch_item", { item });
+    return;
+  }
+  (window as unknown as { __lastLaunchedItem?: LaunchItemPayload }).__lastLaunchedItem = item;
+  if (item.kind === "web" && /^https?:\/\//i.test(item.path)) {
+    window.open(item.path, "_blank", "noopener,noreferrer");
+  }
+}
+export async function openExternalLink(url: string): Promise<void> {
+  if (!/^(https?:|mailto:)/i.test(url)) return;
+  if (desktop) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } else {
+    (window as unknown as { __lastOpenedUrl?: string }).__lastOpenedUrl = url;
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
 export async function openDirectory() {
   if (desktop) await invoke("open_data_dir");
 }
@@ -68,6 +123,7 @@ export async function openNoteFile(noteId: string) {
 export async function preserveAndReload(path: string, workspace: Workspace): Promise<Loaded> {
   return invoke("preserve_and_reload", { path, workspace });
 }
+
 // Serialize writes and coalesce pending typing; never issue a late write after a directory switch.
 export class SaveQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -81,6 +137,5 @@ export class SaveQueue {
     return task;
   }
   async flush() { await this.tail; }
-  // Only after all pending writes have settled and a replacement workspace has loaded.
   reset() { this.revision++; this.tail = Promise.resolve(); }
 }

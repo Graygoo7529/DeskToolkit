@@ -72,10 +72,19 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
         return { model_sets: current.endpoints.map((ep) => ({ protocol: ep.protocol, result: { ...base(), models } })), quota: isKimi ? controls.failKimi ? { ...base(), status: 'error', message: 'HTTP 401 · 认证失败', quota: null } : { ...base(), status: controls.kimiPartial ? 'partial' : 'ok', quota: { balance: null, unit: '', membership: 'LEVEL_2', windows: [{ id: 'weekly', name: '周额度', used: controls.kimiPartial ? null : 26, limit: 100, remaining: 74, reset_at: '2026-10-05T12:00:00Z' }, ...controls.kimiPartial ? [] : [{ id: 'hourly', name: '5 小时窗口', used: 4, limit: 100, remaining: 96, reset_at: '2026-10-02T12:00:00Z' }]] } } : null }
       }
       if (cmd === 'check_api_model') return { ...base(), message: `${args.protocol} 可用` }
+      if (cmd === 'get_provider_key') {
+        const list = args.scene === 'claude' ? state.claude_providers : state.providers
+        const found = list.find((p: any) => p.name === args.name)
+        return found?.secret_key ?? `sk-fixture-${args.scene}-${args.name}`
+      }
       if (cmd === 'save_api_account') {
-        const old = apiAccounts.find((a) => a.name === args.originalName)!
-        apiAccounts = apiAccounts.filter((a) => a !== old)
-        apiAccounts.push({ ...old, id: `api:${args.name}`, name: args.name, endpoints: args.endpoints, quota: { profile: args.quota.profile } })
+        const old = apiAccounts.find((a) => a.name === args.originalName)
+        if (old) {
+          apiAccounts = apiAccounts.filter((a) => a !== old)
+          apiAccounts.push({ ...old, id: `api:${args.name}`, name: args.name, endpoints: args.endpoints, quota: { profile: args.quota.profile }, proxy_mode: args.proxyMode ?? old.proxy_mode ?? 'global' })
+        } else {
+          apiAccounts.push({ ...account(args.name, false), kind: args.kind, endpoints: args.endpoints, quota: { profile: args.quota.profile }, proxy_mode: args.proxyMode ?? 'global' })
+        }
         return apiAccounts
       }
       if (cmd === 'delete_api_account') { apiAccounts = apiAccounts.filter((a) => a.name !== args.name); return apiAccounts }
@@ -98,7 +107,21 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
       if (cmd === 'save_provider' || cmd === 'save_claude_provider') {
         const list = cmd === 'save_provider' ? state.providers : state.claude_providers
         const p = list.find((p: any) => p.name === args.originalName)
-        if (p) Object.assign(p, { name: args.name, url: args.url })
+        if (p) {
+          Object.assign(p, {
+            name: args.name,
+            url: args.url,
+            proxy_mode: args.proxyMode ?? p.proxy_mode ?? 'global',
+            ...(args.key ? { secret_key: args.key } : {}),
+          })
+        } else {
+          list.push({
+            ...provider(args.name),
+            url: args.url,
+            proxy_mode: args.proxyMode ?? 'global',
+            secret_key: args.key,
+          })
+        }
       }
       if (cmd === 'delete_provider') state.providers = state.providers.filter((p: any) => p.name !== args.name)
       if (cmd === 'apply_provider') state.statuses[args.homeName] = { matched_provider: args.providerName, config_exists: true, auth_exists: true, base_url: 'https://fixture.example/v1', api_key_masked: 'test…only' }
@@ -432,3 +455,61 @@ for (const scene of ['Codex', 'Claude'] as const) {
     await capture(page, testInfo, `${scene.toLowerCase()}-quota.png`)
   })
 }
+
+const REVIEW_DIR = 'C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots'
+
+test('DeskAPI：Codex 与 Claude 编辑回显已配置密钥、分来源地区代理策略、点击模型行检测并自动复制 ID', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await fixture(page)
+  await idle(page)
+  await expect(page.locator('.lm-brand-title')).toHaveText('DeskAPI')
+
+  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-codex.png` })
+
+  // 1. Codex Provider 编辑自动回显已配置 API Key + 切换分来源代理策略
+  let drawer = await details(page, 'Kimi')
+  await drawer.getByRole('button', { name: '编辑 Provider', exact: true }).click()
+  const editDialog = page.getByRole('dialog')
+  const keyInput = editDialog.getByLabel('API Key', { exact: true })
+  await expect(keyInput).toHaveValue('sk-fixture-codex-Kimi')
+  await expect(keyInput).toHaveAttribute('type', 'password')
+  await editDialog.getByRole('button', { name: '显示', exact: true }).click()
+  await expect(keyInput).toHaveAttribute('type', 'text')
+  await editDialog.getByRole('group', { name: 'Provider 地区代理策略' }).getByRole('button', { name: '强制直连', exact: true }).click()
+  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-provider-edit.png` })
+  await editDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editDialog).toHaveCount(0)
+
+  const kimiCard = codex(page).locator('.provider-card').filter({ has: page.getByRole('button', { name: 'Kimi', exact: true }) })
+  await expect(kimiCard.locator('.provider-proxy-tag')).toHaveText('直连')
+
+  // 2. Provider 详情模型列表点击顺带复制远程模型 ID
+  drawer = await details(page, 'Kimi')
+  await drawer.locator('summary').filter({ hasText: '模型发现' }).click()
+  await drawer.getByRole('button', { name: '复制模型 ID fixture-opus' }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('fixture-opus')
+  await expect(page.locator('.toast').last()).toContainText('已复制模型 ID：fixture-opus')
+  await page.keyboard.press('Escape')
+
+  // 3. Claude Provider 编辑同样回显已配置 ANTHROPIC_AUTH_TOKEN + 分来源代理策略
+  await page.getByRole('tab', { name: 'Claude', exact: true }).click()
+  drawer = await details(page, 'Claude A')
+  await drawer.getByRole('button', { name: '编辑 Provider', exact: true }).click()
+  const claudeDialog = page.getByRole('dialog')
+  const tokenInput = claudeDialog.getByLabel('ANTHROPIC_AUTH_TOKEN', { exact: true })
+  await expect(tokenInput).toHaveValue('sk-fixture-claude-Claude A')
+  await claudeDialog.getByRole('group', { name: 'Provider 地区代理策略' }).getByRole('button', { name: '启用代理', exact: true }).click()
+  await claudeDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('#panel-claude .provider-card').first().locator('.provider-proxy-tag')).toHaveText('代理')
+
+  // 4. API Probe 点击模型行检测可用性的同时自动顺带复制模型 ID
+  await page.getByRole('tab', { name: 'API Probe', exact: true }).click()
+  const apiPanel = page.locator('#panel-api')
+  await expect(apiPanel.locator('.api-model-row').first()).toBeVisible()
+  await apiPanel.getByRole('button', { name: /qwen3\.7-plus/ }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('qwen3.7-plus')
+  await expect(page.locator('.toast').last()).toContainText('已复制模型 ID：qwen3.7-plus')
+  await expect.poll(() => page.evaluate(() => (window as any).__fixture.calls.some((c: any) => c.cmd === 'check_api_model' && c.args.model === 'qwen3.7-plus'))).toBe(true)
+  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-probe.png` })
+})
+

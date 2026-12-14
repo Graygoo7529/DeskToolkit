@@ -3,11 +3,14 @@ export interface Home {
   location: string
 }
 
+export type ProxyMode = 'global' | 'on' | 'off'
+
 export interface Provider {
   name: string
   color: string
   url: string
   key_masked: string
+  proxy_mode?: ProxyMode
   inspection: InspectionSettings
 }
 
@@ -92,6 +95,7 @@ export interface ApiAccount {
   endpoints: ApiEndpoint[]
   quota: QuotaSettings
   console_url: string
+  proxy_mode?: ProxyMode
 }
 
 export type ApiProtocol = 'openai' | 'openai_responses' | 'anthropic' | 'genai'

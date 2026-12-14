@@ -13,6 +13,8 @@ const paths = {
   layers: 'm12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',
   bolt: 'm13 2-9 12h7l-1 8 10-13h-8l1-7Z',
   external: 'M14 5h5v5m0-5-8 8M19 14v5H5V5h5',
+  copy: 'M8 8h12v12H8zM16 4H4v12',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z',
 } as const
 
 export default function Icon({ name, size = 18, style }: { name: keyof typeof paths; size?: number; style?: CSSProperties }) {

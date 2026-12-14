@@ -232,6 +232,7 @@ pub async fn discover(
                 url: endpoint_config.url.clone(),
                 key: key.into(),
                 color: String::new(),
+                proxy_mode: crate::network::ProxyMode::Global,
                 inspection: settings,
             };
             inspection::inspect_models(provider, false, false, proxy).await
@@ -244,6 +245,7 @@ pub async fn discover(
                 url: endpoint_config.url.clone(),
                 key: key.into(),
                 color: String::new(),
+                proxy_mode: crate::network::ProxyMode::Global,
                 inspection: settings,
             };
             inspection::inspect_models(provider, true, false, proxy).await

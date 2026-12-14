@@ -31,6 +31,7 @@ struct ProviderView {
     color: String,
     url: String,
     key_masked: String,
+    proxy_mode: network::ProxyMode,
     inspection: inspection::InspectionSettings,
 }
 
@@ -58,6 +59,7 @@ fn assemble(app: &AppHandle) -> Result<State, String> {
             color: provider.color.clone(),
             url: provider.url.clone(),
             key_masked: codex::mask_key(&provider.key),
+            proxy_mode: provider.proxy_mode,
             inspection: provider.inspection.clone(),
         })
         .collect();
@@ -80,6 +82,7 @@ fn assemble(app: &AppHandle) -> Result<State, String> {
             color: provider.color.clone(),
             url: provider.url.clone(),
             key_masked: codex::mask_key(&provider.key),
+            proxy_mode: provider.proxy_mode,
             inspection: provider.inspection.clone(),
         })
         .collect();
@@ -207,6 +210,7 @@ fn save_provider(
     name: String,
     url: String,
     key: String,
+    proxy_mode: Option<network::ProxyMode>,
 ) -> Result<State, String> {
     let _guard = data::lock()?;
     let name = name.trim().to_string();
@@ -238,6 +242,7 @@ fn save_provider(
             name: name.clone(),
             url: url.clone(),
             key: key.clone(),
+            proxy_mode: proxy_mode.unwrap_or_default(),
             inspection: Default::default(),
         },
         |p| {
@@ -245,6 +250,9 @@ fn save_provider(
             p.url = url.clone();
             if !key.is_empty() {
                 p.key = key.clone();
+            }
+            if let Some(mode) = proxy_mode {
+                p.proxy_mode = mode;
             }
         },
         " Provider",
@@ -320,6 +328,7 @@ fn save_claude_provider(
     name: String,
     url: String,
     key: String,
+    proxy_mode: Option<network::ProxyMode>,
 ) -> Result<State, String> {
     let _guard = data::lock()?;
     let name = name.trim().to_string();
@@ -351,6 +360,7 @@ fn save_claude_provider(
             name: name.clone(),
             url: url.clone(),
             key: key.clone(),
+            proxy_mode: proxy_mode.unwrap_or_default(),
             inspection: Default::default(),
         },
         |provider| {
@@ -358,6 +368,9 @@ fn save_claude_provider(
             provider.url = url.clone();
             if !key.is_empty() {
                 provider.key = key.clone();
+            }
+            if let Some(mode) = proxy_mode {
+                provider.proxy_mode = mode;
             }
         },
         " Claude 中转站",
@@ -471,6 +484,16 @@ fn providers_for(app: &AppHandle, scene: Scene) -> Result<Vec<Provider>, String>
 }
 
 #[tauri::command]
+fn get_provider_key(app: AppHandle, scene: Scene, name: String) -> Result<String, String> {
+    let _guard = data::lock()?;
+    providers_for(&app, scene)?
+        .into_iter()
+        .find(|p| p.name == name)
+        .map(|p| p.key)
+        .ok_or_else(|| "Provider 不存在，请刷新后重试".into())
+}
+
+#[tauri::command]
 async fn inspect_provider(
     app: AppHandle,
     scene: Scene,
@@ -484,7 +507,7 @@ async fn inspect_provider(
             .find(|p| p.name == name)
             .ok_or("Provider 已被删除，请刷新后重试")?
     };
-    let proxy = data::load_proxy_settings(&app)?;
+    let proxy = data::load_proxy_settings(&app)?.resolve(provider.proxy_mode);
     Ok(match task {
         inspection::Task::Quota => {
             let registry = api_definitions::load_for_app(&app)?;
@@ -650,6 +673,7 @@ pub fn run() {
             open_external_url,
             inspect_data_dir,
             change_data_dir,
+            get_provider_key,
             inspect_provider,
             save_inspection,
             reorder_items,

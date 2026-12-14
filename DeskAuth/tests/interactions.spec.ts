@@ -492,3 +492,88 @@ test('收起搜索清除隐藏条件，排序保持当前账户，长列表独�
   await expect(search).toHaveCount(0)
   await expect(rows(page)).toHaveCount(28)
 })
+
+const REVIEW_DIR = 'C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots'
+
+test('查看密码顺带自动复制，默认按最近使用排序且保持当前查看账户稳定', async ({ page }) => {
+  await fixture(page)
+  await expect(page.getByLabel('账户排序')).toHaveValue('recent')
+  await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 GitHub alice 个人账户')
+  await page.screenshot({ path: `${REVIEW_DIR}/deskauth-main.png` })
+
+  // 1. 切换到 Microsoft 并点击「显示密码」：既展示明文，又自动复制密码并置顶
+  await page.getByRole('button', { name: '选择 Microsoft alice-office 工作账户', exact: true }).click()
+  await page.getByRole('button', { name: '显示密码', exact: true }).click()
+  await expect(page.getByTestId('password-value')).toHaveText('Office-demo')
+  expect(await clipboard(page)).toBe('Office-demo')
+  await expect(page.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
+  await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 Microsoft alice-office 工作账户')
+
+  // 2. 在侧栏快速复制另一账户密码：被复制账户升至首位，但右侧详情仍保持在 Microsoft
+  await page.getByRole('button', { name: '快速复制密码 GitHub alice-work 工作账户', exact: true }).click()
+  expect(await clipboard(page)).toBe('Work-demo-password')
+  await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 GitHub alice-work 工作账户')
+  await expect(page.getByRole('region', { name: '账户详情', exact: true }).locator('h2')).toContainText('Microsoft')
+
+  // 3. 复制 2FA 验证码同样刷新最近使用排序
+  await page.getByRole('button', { name: '选择 GitHub alice 个人账户', exact: true }).click()
+  await page.getByRole('button', { name: '复制验证码', exact: true }).click()
+  expect(await clipboard(page)).toBe('123456')
+  await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 GitHub alice 个人账户')
+})
+
+test('前端 PIN 界面锁：重启重新验证、闲置超时锁定与连续 5 次错误暂时锁定', async ({ page }) => {
+  await fixture(page)
+  await page.getByRole('button', { name: '界面锁', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('新 PIN', { exact: true }).fill('2580')
+  await dialog.getByLabel('确认新 PIN', { exact: true }).fill('2580')
+  await dialog.getByLabel('自动重新验证时机').selectOption('5')
+  await dialog.getByRole('button', { name: '启用 PIN 锁', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '立即锁定', exact: true })).toBeVisible()
+
+  // 模拟应用关闭后重新启动（清除 sessionStorage 会话令牌并刷新）
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  const lockStage = page.getByRole('main', { name: 'PIN 解锁界面' })
+  await expect(lockStage).toBeVisible()
+  await expect(page.locator('.workspace')).toHaveCount(0)
+  await page.screenshot({ path: `${REVIEW_DIR}/deskauth-pin-lock.png` })
+
+  // 连续 5 次输错 PIN 触发界面暂时冷却锁定，且刷新不可绕过
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    await page.keyboard.type('0000')
+    if (attempt < 5) {
+      await expect(lockStage.getByRole('alert')).toContainText(`还可尝试 ${5 - attempt} 次`)
+    }
+  }
+  await expect(lockStage.locator('h2')).toHaveText('界面已暂时锁定')
+  await expect(lockStage.getByRole('alert')).toContainText('冷却倒计时')
+  await expect(lockStage.getByRole('button', { name: '1', exact: true })).toBeDisabled()
+  await page.reload()
+  await expect(page.getByRole('main', { name: 'PIN 解锁界面' }).locator('h2')).toHaveText('界面已暂时锁定')
+
+  // 模拟冷却时间到达后输入正确 PIN 解锁
+  await page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem('deskauth.pin.v1')!)
+    raw.lockedUntil = Date.now() - 1000
+    localStorage.setItem('deskauth.pin.v1', JSON.stringify(raw))
+  })
+  await page.reload()
+  await expect(page.getByRole('main', { name: 'PIN 解锁界面' }).locator('h2')).toHaveText('DeskAuth 已锁定')
+  await page.keyboard.type('2580')
+  await expect(page.getByRole('complementary', { name: '平台账户列表' })).toBeVisible()
+
+  // 模拟长期未打开（超过 5 分钟未活动后重新回到前台）自动锁定
+  await page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem('deskauth.pin.v1')!)
+    raw.lastActiveAt = Date.now() - 6 * 60 * 1000
+    localStorage.setItem('deskauth.pin.v1', JSON.stringify(raw))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await expect(page.getByRole('main', { name: 'PIN 解锁界面' })).toBeVisible()
+  await page.keyboard.type('2580')
+  await expect(page.getByRole('complementary', { name: '平台账户列表' })).toBeVisible()
+})
+

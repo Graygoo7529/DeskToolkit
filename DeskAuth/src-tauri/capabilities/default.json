@@ -1,6 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default", "description": "主窗口、本地文件选择与账户信息复制",
+  "identifier": "default",
+  "description": "主窗口、本地文件选择与账户信息复制",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "clipboard-manager:allow-write-text"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "dialog:allow-open",
+    "clipboard-manager:allow-write-text"
+  ]
 }

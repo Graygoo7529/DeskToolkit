@@ -6,7 +6,11 @@ const paths = {
   link: ['M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2', 'M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'],
   external: ['M14 3h7v7', 'm10 14 11-11', 'M21 14v7H3V3h7'],
   shield: ['M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z', 'm8.5 12 2.5 2.5 4.5-5'],
-  plus: ['M12 5v14', 'M5 12h14'], close: ['m6 6 12 12', 'M6 18 18 6'],
+  lock: ['M6 11h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z', 'M8 11V7a4 4 0 0 1 8 0v4', 'M12 15v3'],
+  unlock: ['M6 11h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z', 'M8 11V7a4 4 0 0 1 7.5-1.9'],
+  backspace: ['M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1Z', 'm12 9 5 6', 'm17 9-5 6'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  close: ['m6 6 12 12', 'M6 18 18 6'],
   search: ['M21 21 16 16', 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z'],
   sort: ['M8 4v16', 'm4 16 4 4 4-4', 'M14 5h7', 'M14 10h5', 'M16 15h3'],
   folder: ['M3 7V5h6l2 3h10v12H3V7Z'],
@@ -26,7 +30,25 @@ const paths = {
   arrow: ['M5 12h14', 'm13 6 6 6-6 6'],
   info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 11v6', 'M12 7h.01'],
 } as const
+
 export type IconName = keyof typeof paths
+
 export default function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name].map((d, i) => <path d={d} key={i} />)}</svg>
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name].map((d, i) => (
+        <path d={d} key={i} />
+      ))}
+    </svg>
+  )
 }

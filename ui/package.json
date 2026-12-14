@@ -1,0 +1,21 @@
+{
+  "name": "@desktoolkit/ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Luminous True-Black Studio & Deep-Space Design System for DeskToolkit and personal desktop/web apps",
+  "scripts": {
+    "dev": "vite --port 1450"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles": "./src/styles/luminous.css"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0"
+  },
+  "optionalDependencies": {
+    "@tauri-apps/api": "^2.0.0"
+  }
+}
