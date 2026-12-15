@@ -553,7 +553,15 @@ function TodoPaper({
                       aria-label={"查看链接 " + inlineUrl}
                       onMouseEnter={(e) => openLinkCard(inlineUrl, e.currentTarget)}
                       onMouseLeave={scheduleCloseLink}
-                      onClick={(e) => openLinkCard(inlineUrl, e.currentTarget)}
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                          void import("../storage").then(({ openExternalLink }) =>
+                            openExternalLink(inlineUrl),
+                          );
+                          return;
+                        }
+                        openLinkCard(inlineUrl, e.currentTarget);
+                      }}
                     >
                       <Icon name="link" size={11.5} />
                     </button>
@@ -684,7 +692,7 @@ export const blockPlugins: BlockPlugin[] = [
   {
     id: "launch",
     label: "启动台",
-    description: "拖入或添加文件夹、应用、文档、网页与终端命令一键启动",
+    description: "文件夹、应用、文档、网页与命令一键启动",
     symbol: "⚡",
     initial: "",
     View: LaunchBlockAdapter,
@@ -790,20 +798,21 @@ function BlockView(props: NodeViewProps) {
             </select>
             <button
               type="button"
-              className="code-copy-btn"
+              className={`code-copy-btn aurora-sheath-hover${copiedCode ? " is-copied" : ""}`}
               aria-label="复制代码块"
-              title="复制代码"
+              title="复制代码内容"
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(node.textContent);
                   setCopiedCode(true);
-                  window.setTimeout(() => setCopiedCode(false), 1400);
+                  window.setTimeout(() => setCopiedCode(false), 1500);
                 } catch {
                   /* noop */
                 }
               }}
             >
-              <Icon name={copiedCode ? "check" : "copy"} size={13} />
+              <Icon name={copiedCode ? "check" : "copy"} size={12} />
+              <span>{copiedCode ? "已复制" : "复制"}</span>
             </button>
           </div>
           <pre>

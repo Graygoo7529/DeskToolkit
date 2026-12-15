@@ -21,7 +21,8 @@ export type IconName =
   | "file"
   | "pin"
   | "grid"
-  | "list";
+  | "list"
+  | "sidebar";
 
 const paths: Record<IconName, string> = {
   folder: "M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z",
@@ -47,6 +48,7 @@ const paths: Record<IconName, string> = {
   pin: "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1v3.76Z",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  sidebar: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm6-2v18",
 };
 
 export default function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
@@ -57,7 +59,7 @@ export default function Icon({ name, size = 18 }: { name: IconName; size?: numbe
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.65"
+      strokeWidth={name === "more" ? "2.65" : "1.65"}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

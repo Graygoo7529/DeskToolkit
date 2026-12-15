@@ -4,6 +4,7 @@ async function start(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "开始使用", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "便签正文", exact: true })).toBeVisible();
+  await expect(page.getByTestId("nebula-launch-splash")).toHaveCount(0);
 }
 async function setMarkdown(page: Page, content: string) {
   await page.getByRole("button", { name: "查看 Markdown", exact: true }).click();
@@ -203,8 +204,9 @@ test("folders and notes reorder with keyboard, and folder deletion is explicit",
   await expect(menu).not.toBeVisible();
   await expect(options).toBeFocused();
   await options.click();
-  await page.getByRole("textbox", { name: "搜索当前 note 夹", exact: true }).click();
+  await page.getByRole("button", { name: "搜索便签", exact: true }).click();
   await expect(menu).not.toBeVisible();
+  await page.keyboard.press("Escape");
   await options.click();
   await page.keyboard.press("Shift+Tab");
   await expect(menu).not.toBeVisible();
@@ -252,9 +254,12 @@ test("dragging folders and notes persists their order without switching the acti
   await folders.last().click();
   await expect(tabs).toHaveText(["Second", "First"]);
   await expect(title).toHaveValue("Second");
+  await page.getByRole("button", { name: "搜索便签", exact: true }).click();
+  await page.getByRole("button", { name: "切换为搜索此夹", exact: true }).click();
   await page.getByRole("textbox", { name: "搜索当前 note 夹", exact: true }).fill("First");
   await expect(page.locator(".note-tabs .sortable-item")).toHaveAttribute("draggable", "false");
   await page.getByRole("textbox", { name: "搜索当前 note 夹", exact: true }).fill("");
+  await page.keyboard.press("Escape");
 
   // Deleting the selected folder returns to the remaining folder in saved note order.
   await folders.first().click();
@@ -332,6 +337,16 @@ test("todo IME composition & paired Chinese brackets, drag reorder, collapse, an
   expect(copiedSection).toContain("const answer: number = 42;");
   expect(copiedSection).not.toContain("今日推进");
 
+  // 5. 普通 Markdown 代码块悬停一键复制微钮
+  const codeBlock = page.locator(".ordinary-code").first();
+  await codeBlock.hover();
+  const copyCodeBtn = codeBlock.getByRole("button", { name: "复制代码块", exact: true });
+  await expect(copyCodeBtn).toBeVisible();
+  await copyCodeBtn.click();
+  await expect(copyCodeBtn).toContainText("已复制");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("const answer: number = 42;");
+  await expect(page.locator(".note-footer")).toContainText("待办 1/3");
+
   await page.screenshot({ path: `${REVIEW_DIR}/desktodo-editor-outline.png` });
 });
 
@@ -348,9 +363,10 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   await title.fill("架构蓝图总览");
   await setMarkdown(page, "这是设计正文。");
 
-  // 切回第一个夹，测试全局搜索标题优先排序与跨夹跳转
+  // 切回第一个夹，测试顶栏悬浮搜索默认即为全局搜索、标题优先排序与跨夹跳转
   await page.locator(".folder").first().click();
-  await page.getByRole("button", { name: "切换为全局搜索", exact: true }).click();
+  await page.getByRole("button", { name: "搜索便签", exact: true }).click();
+  await expect(page.getByRole("button", { name: "切换为搜索此夹", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("textbox", { name: "搜索当前 note 夹", exact: true }).fill("架构蓝图");
   const dropdown = page.getByRole("listbox", { name: "全局搜索结果" });
   await expect(dropdown).toBeVisible();
@@ -364,12 +380,14 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
 
   // 用 / 唤出并插入启动台（/launch），添加文件夹与终端命令并排序、折叠持久化
   const body = page.getByRole("textbox", { name: "便签正文", exact: true });
+  await expect(body).toContainText("这是设计正文。");
   await body.locator("p").last().click();
-  await page.keyboard.press("End");
+  await page.keyboard.press("Control+End");
   await page.keyboard.press("Enter");
   await page.keyboard.type("/");
   const slashMenu = page.getByRole("menu", { name: "插入内容" });
   await expect(slashMenu).toBeVisible();
+  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-slash-menu.png` });
   await page.getByRole("menuitem", { name: /启动台/ }).click();
 
   const launch = page.getByRole("region", { name: "启动台", exact: true });
@@ -399,4 +417,90 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   expect(md).toContain("command | 启动开发服务");
   expect(md).toContain("powershell,keep");
 });
+
+test("Round 2: 52px TopBar, nebula splash, horizontal tab carousel, Shift+Esc/Ctrl+Tab & shortcut recorder, typography studio, and tray hosting pref", async ({ page }) => {
+  const launchStartedAt = Date.now();
+  await page.goto("/");
+  // 星云轻量启动动画在首屏保持精简干脆的默认时长（~0.56s 绽放 + 0.30s 消散），无交互时自然驻留并平滑消散
+  const splash = page.getByTestId("nebula-launch-splash");
+  await expect(splash).toBeVisible();
+  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-nebula-splash.png` });
+  await expect(splash).toHaveCount(0, { timeout: 2600 });
+  expect(Date.now() - launchStartedAt).toBeGreaterThanOrEqual(500);
+  await page.getByRole("button", { name: "开始使用", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "便签正文", exact: true })).toBeVisible();
+
+  // 顶栏高度升级为 52px，且顶栏不重复显示夹名、旧二级夹名栏 .workspace-head 已移除
+  const topbarH = await page.locator(".lm-topbar").evaluate((el) => el.getBoundingClientRect().height);
+  expect(Math.round(topbarH)).toBe(52);
+  await expect(page.locator(".workspace-head")).toHaveCount(0);
+  await expect(page.locator(".topbar-folder-bar")).toHaveCount(0);
+
+  // 创建多张长标题便签，验证水平滚轮滑轨、向右/向左滑行箭头、便签速览列表及 Shift+Escape / Ctrl+Tab 切换
+  const title = page.getByRole("textbox", { name: "便签标题", exact: true });
+  await title.fill("第一张长标题便签 · 架构综述");
+  for (let i = 2; i <= 9; i++) {
+    await page.getByRole("button", { name: "新建便签", exact: true }).click();
+    await title.fill(`第 ${i} 张长标题便签 · 星辰模块笔记`);
+  }
+  await expect(page.locator(".note-tabs button")).toHaveCount(9);
+  await expect(page.getByRole("button", { name: "向左滚动便签栏", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "展开全部便签列表", exact: true })).toBeVisible();
+
+  // Shift+Escape 向前切换便签（第 9 -> 第 8），Ctrl+Tab 向后切换便签（第 8 -> 第 9 -> 循环回第 1）
+  await page.keyboard.press("Shift+Escape");
+  await expect(title).toHaveValue("第 8 张长标题便签 · 星辰模块笔记");
+  await page.keyboard.press("Control+Tab");
+  await expect(title).toHaveValue("第 9 张长标题便签 · 星辰模块笔记");
+  await page.keyboard.press("Control+Tab");
+  await expect(title).toHaveValue("第一张长标题便签 · 架构综述");
+
+  // 打开顶栏外观与偏好工作台：验证字号、行距、代码块字号、快捷键录制与关闭后后台托管配置
+  await page.getByRole("button", { name: "界面外观", exact: true }).click();
+  const studio = page.getByRole("dialog", { name: "界面外观设置" });
+  await expect(studio).toBeVisible();
+  await studio.getByRole("group", { name: "文档阅读字体" }).getByRole("button", { name: "思源宋体", exact: true }).click();
+  expect(
+    await page.locator(".note-document").evaluate((el) => getComputedStyle(el).fontFamily),
+  ).toContain("Noto Serif SC");
+  await studio.getByRole("group", { name: "文档阅读字体" }).getByRole("button", { name: "全局思源宋", exact: true }).click();
+  expect(
+    await page.evaluate(() => document.documentElement.dataset.uiFont),
+  ).toBe("noto_serif");
+
+  // 宽范围流光滑轨 + 步进器：验证 12–24px 正文字号、11–20px 代码字号、行距及字间距（代码严格排除字距形变）
+  await studio.getByLabel("正文字号", { exact: true }).fill("21");
+  await studio.getByLabel("代码块字号", { exact: true }).fill("17");
+  await studio.getByLabel("正文行距", { exact: true }).fill("1.95");
+  await studio.getByLabel("字间距", { exact: true }).fill("0.05");
+
+  expect(
+    await page.locator(".note-document").evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBe(21);
+  expect(
+    await page.locator(".note-document").evaluate((el) => parseFloat(getComputedStyle(el).letterSpacing)),
+  ).toBeGreaterThan(0.8);
+
+  // 录制自定义向前切换快捷键 Alt+ArrowLeft 并验证生效，再恢复默认
+  await studio.getByRole("button", { name: "配置向前切换便签快捷键", exact: true }).click();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(studio.getByRole("button", { name: "配置向前切换便签快捷键", exact: true })).toContainText("Alt + ←");
+  await studio.getByRole("switch", { name: "关闭后后台托管", exact: true }).click();
+  await expect(studio.getByRole("switch", { name: "关闭后后台托管", exact: true })).toHaveAttribute("aria-checked", "true");
+  await studio.getByRole("button", { name: "恢复默认", exact: true }).click();
+  await expect(studio.getByRole("button", { name: "配置向前切换便签快捷键", exact: true })).toContainText("Shift + Esc");
+  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-round2-studio.png` });
+  await studio.getByRole("button", { name: "重置排版", exact: true }).click();
+  expect(
+    await page.locator(".note-document").evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBe(15);
+  await page.keyboard.press("Escape");
+
+  // Ctrl+\ 一键收起/展开左侧 Note 夹侧栏进入沉浸专注模式
+  await page.keyboard.press("Control+\\");
+  await expect(page.getByRole("button", { name: "展开侧栏", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+\\");
+  await expect(page.getByRole("button", { name: "收起侧栏", exact: true })).toBeVisible();
+});
+
 

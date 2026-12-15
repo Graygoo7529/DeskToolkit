@@ -73,7 +73,10 @@ export default function LinkPopover({
       style={{ position: "fixed", left, top, width: cardWidth, zIndex: 95 }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
       <div className="link-popover-head">
         <span className="link-domain-badge">

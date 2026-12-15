@@ -146,7 +146,7 @@ export default function TotpCard({
 
   if (!config) {
     return (
-      <section className="otp-card totp-empty" aria-label="双因素认证">
+      <section className="otp-card totp-empty aurora-sheath-hover" aria-label="双因素认证">
         <div className="otp-top">
           <span>
             <Icon name="shield" size={15} />
@@ -165,9 +165,23 @@ export default function TotpCard({
     )
   }
 
+  const placeholderDots = '•'.repeat(config.digits).replace(/(.{3,4})(?=.{3,4}$)/, '$1 ')
+  const errorDashes = '–'.repeat(config.digits).replace(/(.{3,4})(?=.{3,4}$)/, '$1 ')
+  const formattedCode = hidden
+    ? placeholderDots
+    : valid
+      ? frame!.value.code.replace(/(.{3,4})(?=.{3,4}$)/, '$1 ')
+      : error
+        ? errorDashes
+        : placeholderDots
+  const codeGroups = formattedCode.split(' ')
+  const expiring = valid && remaining <= 5
+  const ringRatio = valid ? Math.max(0, Math.min(1, remaining / config.period)) : 0
+  const gradId = `otp-ring-grad-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`
+
   return (
     <section
-      className={`otp-card ${valid && remaining <= 5 ? 'expiring' : ''}`}
+      className={`otp-card ${copied ? 'aurora-sheath is-copied' : 'aurora-sheath-hover'} ${expiring ? 'expiring' : ''}`}
       aria-label="双因素认证"
     >
       <div className="otp-top">
@@ -205,16 +219,23 @@ export default function TotpCard({
       <div className="totp-code-label">动态验证码</div>
       <div className="otp-main">
         <button
-          className={`otp-value tabular-nums ${hidden ? 'concealed' : ''}`}
+          className={`otp-value tabular-nums ${hidden ? 'concealed' : ''} ${valid && !hidden ? 'is-live' : ''}`}
           aria-label="点击复制验证码"
           disabled={busy || !valid}
           onClick={() => void copy()}
         >
-          {hidden
-            ? '•'.repeat(config.digits).replace(/(.{3,4})(?=.{3,4}$)/, '$1 ')
-            : valid
-              ? frame!.value.code.replace(/(.{3,4})(?=.{3,4}$)/, '$1 ')
-              : '––– –––'}
+          {codeGroups.map((group, gi) => (
+            <span key={gi} className="otp-digit-segment-wrap">
+              {gi > 0 ? ' ' : null}
+              <span className="otp-digit-group">
+                {Array.from(group).map((ch, ci) => (
+                  <span key={ci} className="otp-digit-cell">
+                    {ch}
+                  </span>
+                ))}
+              </span>
+            </span>
+          ))}
         </button>
         <button
           className="icon-btn"
@@ -225,14 +246,23 @@ export default function TotpCard({
         </button>
         <div className="countdown tabular-nums" aria-label={`剩余 ${remaining} 秒`}>
           <svg viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+              <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor={expiring ? '#fbbf24' : '#818cf8'} />
+                <stop offset="52%" stopColor={expiring ? '#fb7185' : '#a78bfa'} />
+                <stop offset="100%" stopColor={expiring ? '#f87171' : '#38bdf8'} />
+              </linearGradient>
+            </defs>
             <circle cx="32" cy="32" r="27" className="ring-track" />
             <circle
+              key={`${id}-${valid ? 'live' : 'idle'}`}
               cx="32"
               cy="32"
               r="27"
               className="ring-progress"
+              stroke={`url(#${gradId})`}
               strokeDasharray={Math.PI * 54}
-              strokeDashoffset={Math.PI * 54 * (1 - remaining / config.period)}
+              strokeDashoffset={Math.PI * 54 * (1 - ringRatio)}
             />
           </svg>
           <span>

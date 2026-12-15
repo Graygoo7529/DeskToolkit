@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager};
 use crate::network::ProxySettings;
 
 pub const FILES: [&str; 3] = ["codex.toml", "claude.toml", "apis.toml"];
+const VAULT_FILE: &str = "vault.toml";
 const PROXY_FILE: &str = "proxy.json";
 const KIMI_LEGACY: &str = "kimi.toml";
 const LEGACY: [&str; 5] = [
@@ -136,6 +137,42 @@ impl Default for SceneFile {
             version: 3,
             homes: vec![],
             providers: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultRecord {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub env_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scenario: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct VaultFile {
+    #[serde(default = "version")]
+    version: u32,
+    #[serde(default)]
+    records: Vec<VaultRecord>,
+}
+impl Default for VaultFile {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            records: vec![],
         }
     }
 }
@@ -926,7 +963,8 @@ fn directory_report(default: &Path, target: &Path) -> Result<DirectoryReport, St
             backup_path: None,
         });
     }
-    let known_current = FILES.iter().any(|file| target.join(file).exists());
+    let known_current =
+        FILES.iter().any(|file| target.join(file).exists()) || target.join(VAULT_FILE).exists();
     let known_legacy =
         LEGACY.iter().any(|file| target.join(file).exists()) || target.join(KIMI_LEGACY).exists();
     let mut parse_invalid = false;
@@ -943,6 +981,13 @@ fn directory_report(default: &Path, target: &Path) -> Result<DirectoryReport, St
     if target.join(FILES[2]).exists() {
         match read::<ApiFile>(&target.join(FILES[2])) {
             Ok(value) if value.version == api_version() => {}
+            Ok(_) => legacy_version = true,
+            Err(_) => parse_invalid = true,
+        }
+    }
+    if target.join(VAULT_FILE).exists() {
+        match read::<VaultFile>(&target.join(VAULT_FILE)) {
+            Ok(value) if value.version == 1 => {}
             Ok(_) => legacy_version = true,
             Err(_) => parse_invalid = true,
         }
@@ -1095,6 +1140,52 @@ pub fn save_api_accounts(app: &AppHandle, accounts: &[ApiAccount]) -> Result<(),
     write(&data_dir(app)?.join(FILES[2]), &file)
 }
 
+pub fn load_vault_records_from_dir(dir: &Path) -> Result<Vec<VaultRecord>, String> {
+    let path = dir.join(VAULT_FILE);
+    if !path.exists() {
+        return Ok(vec![]);
+    }
+    let mut file: VaultFile = read(&path)?;
+    if file.version != 1 {
+        return Err("密钥备忘配置版本不受支持".into());
+    }
+    for (idx, rec) in file.records.iter_mut().enumerate() {
+        if rec.color.len() != 7 || !rec.color.starts_with('#') {
+            rec.color = PALETTE[idx % PALETTE.len()].to_string();
+        }
+    }
+    Ok(file.records)
+}
+
+pub fn save_vault_records_to_dir(dir: &Path, records: &[VaultRecord]) -> Result<(), String> {
+    let mut list = records.to_vec();
+    for (idx, rec) in list.iter_mut().enumerate() {
+        if rec.id.trim().is_empty() || rec.name.trim().is_empty() {
+            return Err("记录名称与标识不能为空".into());
+        }
+        if rec.color.len() != 7 || !rec.color.starts_with('#') {
+            rec.color = PALETTE[idx % PALETTE.len()].to_string();
+        }
+    }
+    let file = VaultFile {
+        version: 1,
+        records: list,
+    };
+    write(&dir.join(VAULT_FILE), &file)
+}
+
+pub fn load_vault_records(app: &AppHandle) -> Result<Vec<VaultRecord>, String> {
+    load_vault_records_from_dir(&data_dir(app)?)
+}
+
+pub fn save_vault_records(app: &AppHandle, records: &[VaultRecord]) -> Result<(), String> {
+    save_vault_records_to_dir(&data_dir(app)?, records)
+}
+
+pub fn next_vault_color(index: usize) -> String {
+    PALETTE[index % PALETTE.len()].to_string()
+}
+
 #[cfg(test)]
 mod storage_tests {
     use super::*;
@@ -1104,6 +1195,31 @@ mod storage_tests {
         let dir = tempfile::tempdir().unwrap();
         write_embedded_definitions(&dir.path().join("definitions")).unwrap();
         assert!(crate::api_definitions::Registry::load(&dir.path().join("definitions")).is_ok());
+    }
+
+    #[test]
+    fn vault_records_round_trip_without_probing_and_validate_directory() {
+        let default = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let records = vec![VaultRecord {
+            id: "rec-1".into(),
+            name: "Tavily Search".into(),
+            url: "https://api.tavily.com/search".into(),
+            key: "tvly-secret-12345".into(),
+            env_key: "TAVILY_API_KEY".into(),
+            scenario: "搜索 / RAG".into(),
+            notes: "Agent 网页检索主用 Key".into(),
+            color: String::new(),
+            updated_at: 1700000000,
+        }];
+        save_vault_records_to_dir(dir.path(), &records).unwrap();
+        let loaded = load_vault_records_from_dir(dir.path()).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "Tavily Search");
+        assert_eq!(loaded[0].key, "tvly-secret-12345");
+        assert!(loaded[0].color.starts_with('#'));
+        let report = directory_report(default.path(), dir.path()).unwrap();
+        assert!(matches!(report.status, DirectoryStatus::Valid));
     }
 
     #[test]

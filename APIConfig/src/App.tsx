@@ -8,29 +8,80 @@ import StorageModal from './components/StorageModal'
 import ProxyModal from './components/ProxyModal'
 import Toasts, { type Toast } from './components/Toasts'
 import ApiPanel from './components/ApiPanel'
+import VaultPanel from './components/VaultPanel'
+import { StartupLockModal, StartupLockScreen } from './components/StartupLock'
+import {
+  isStartupSessionUnlocked,
+  lockStartupSession,
+  readStartupLockConfig,
+  touchStartupActivity,
+  type StartupLockConfig,
+} from './startupLock'
 
 let toastSeq = 0
 const pages = [
   { id: 'codex', title: 'Codex', mark: 'C' },
   { id: 'claude', title: 'Claude', mark: '✳' },
   { id: 'api', title: 'API Probe', mark: 'A' },
+  { id: 'vault', title: '密钥备忘', mark: '✦' },
 ] as const
 
 export default function App() {
+  const [lockConfig, setLockConfig] = useState<StartupLockConfig>(() =>
+    readStartupLockConfig(),
+  )
+  const [unlocked, setUnlocked] = useState<boolean>(() =>
+    isStartupSessionUnlocked(readStartupLockConfig()),
+  )
+  const [lockModalOpen, setLockModalOpen] = useState(false)
+
   const [state, setState] = useState<State | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
-  const [activePage, setActivePage] = useState<'codex' | 'claude' | 'api'>('codex')
+  const [activePage, setActivePage] = useState<'codex' | 'claude' | 'api' | 'vault'>('codex')
   const [storageOpen, setStorageOpen] = useState(false)
   const [proxyOpen, setProxyOpen] = useState(false)
   const [proxyBusy, setProxyBusy] = useState(false)
   const [storageRevision, setStorageRevision] = useState(0)
+
+  const isLocked = lockConfig.enabled && !unlocked
 
   const pushToast = useCallback((kind: Toast['kind'], text: string) => {
     const id = ++toastSeq
     setToasts((ts) => [...ts, { id, kind, text }])
     window.setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), 4200)
   }, [])
+
+  const lockNow = useCallback(() => {
+    lockStartupSession()
+    setUnlocked(false)
+    setLockConfig(readStartupLockConfig())
+  }, [])
+
+  useEffect(() => {
+    const checkIdle = () => {
+      const fresh = readStartupLockConfig()
+      setLockConfig(fresh)
+      if (fresh.enabled && !isStartupSessionUnlocked(fresh)) {
+        setUnlocked(false)
+      }
+    }
+    const onActivity = () => {
+      if (!isLocked && lockConfig.enabled) {
+        touchStartupActivity()
+      }
+    }
+    window.addEventListener('focus', checkIdle)
+    document.addEventListener('visibilitychange', checkIdle)
+    window.addEventListener('pointerdown', onActivity)
+    window.addEventListener('keydown', onActivity)
+    return () => {
+      window.removeEventListener('focus', checkIdle)
+      document.removeEventListener('visibilitychange', checkIdle)
+      window.removeEventListener('pointerdown', onActivity)
+      window.removeEventListener('keydown', onActivity)
+    }
+  }, [isLocked, lockConfig.enabled])
 
   const refresh = useCallback(async () => {
     try {
@@ -42,8 +93,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    if (!isLocked) {
+      void refresh()
+    }
+  }, [refresh, isLocked])
 
   const toggleProxy = async () => {
     if (!state || proxyBusy) return
@@ -72,19 +125,36 @@ export default function App() {
     />
   )
 
+  const brandIcon = (
+    <span className="deskapi-brand-mark">
+      <Icon name="layers" size={14} />
+    </span>
+  )
+
+  if (isLocked) {
+    return (
+      <div className="deskapi-stage luminous-stage lm-stage-enter">
+        <StageBackdropFx />
+        <TopBar title="DeskAPI" subtitle="你的 API，井然有序。" icon={brandIcon} />
+        <StageCrest />
+        <StartupLockScreen
+          config={lockConfig}
+          onConfigChange={setLockConfig}
+          onUnlocked={(next) => {
+            setLockConfig(next)
+            setUnlocked(true)
+          }}
+        />
+        <Toasts toasts={toasts} />
+      </div>
+    )
+  }
+
   if (loadError) {
     return (
       <div className="deskapi-stage luminous-stage">
         <StageBackdropFx />
-        <TopBar
-          title="DeskAPI"
-          subtitle="你的 API，井然有序。"
-          icon={
-            <span className="deskapi-brand-mark">
-              <Icon name="layers" size={14} />
-            </span>
-          }
-        />
+        <TopBar title="DeskAPI" subtitle="你的 API，井然有序。" icon={brandIcon} />
         <StageCrest />
         <div className="app app-center">
           <div className="fatal glass-elev luminous-float-box">
@@ -109,15 +179,7 @@ export default function App() {
     return (
       <div className="deskapi-stage luminous-stage">
         <StageBackdropFx />
-        <TopBar
-          title="DeskAPI"
-          subtitle="你的 API，井然有序。"
-          icon={
-            <span className="deskapi-brand-mark">
-              <Icon name="layers" size={14} />
-            </span>
-          }
-        />
+        <TopBar title="DeskAPI" subtitle="你的 API，井然有序。" icon={brandIcon} />
         <StageCrest active />
         <div className="app app-center">
           <div className="loading">正在准备配置…</div>
@@ -132,11 +194,7 @@ export default function App() {
       <TopBar
         title="DeskAPI"
         subtitle="你的 API，井然有序。"
-        icon={
-          <span className="deskapi-brand-mark">
-            <Icon name="layers" size={14} />
-          </span>
-        }
+        icon={brandIcon}
         center={
           <nav className="page-tabs" aria-label="配置场景" role="tablist">
             {pages.map((page, index) => (
@@ -194,6 +252,27 @@ export default function App() {
                 <Icon name="more" size={15} />
               </button>
             </div>
+
+            {lockConfig.enabled && (
+              <button
+                className="icon-btn"
+                aria-label="立即锁定"
+                title="立即锁定 DeskAPI"
+                onClick={lockNow}
+              >
+                <Icon name="lock" size={14.5} />
+              </button>
+            )}
+            <button
+              className={`data-button icon-btn${lockConfig.enabled ? ' lock-active' : ''}`}
+              aria-label="启动锁"
+              title="启动密码保护设置"
+              onClick={() => setLockModalOpen(true)}
+            >
+              <Icon name={lockConfig.enabled ? 'lock' : 'unlock'} size={14.5} />
+              <span>启动锁</span>
+            </button>
+
             <button
               className="data-button icon-btn"
               aria-label="数据目录设置"
@@ -236,11 +315,29 @@ export default function App() {
           >
             <ApiPanel visible={activePage === 'api'} pushToast={pushToast} />
           </div>
+          <div
+            id="panel-vault"
+            role="tabpanel"
+            className="scene-page api-page"
+            aria-labelledby="tab-vault"
+            hidden={activePage !== 'vault'}
+          >
+            <VaultPanel visible={activePage === 'vault'} pushToast={pushToast} />
+          </div>
         </main>
       </div>
 
       <Toasts toasts={toasts} />
       {storageModal}
+      {lockModalOpen && (
+        <StartupLockModal
+          config={lockConfig}
+          onClose={() => setLockModalOpen(false)}
+          onSaved={setLockConfig}
+          onLockNow={lockNow}
+          onNotify={pushToast}
+        />
+      )}
       {proxyOpen && (
         <ProxyModal
           current={state.proxy}
@@ -248,6 +345,7 @@ export default function App() {
           onChange={(next) => {
             setState(next)
             pushToast('success', '地区代理设置已保存')
+            setProxyOpen(false)
           }}
         />
       )}

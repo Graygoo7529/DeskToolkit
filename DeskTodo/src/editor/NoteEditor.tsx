@@ -245,8 +245,11 @@ export default function NoteEditor({ content, onChange, onReady, onNotify }: Pro
         if (link) {
           const url = link.getAttribute("href") || "";
           if (/^(https?:|mailto:)/i.test(url)) {
+            event.preventDefault();
             if (event.ctrlKey || event.metaKey) {
-              void openExternalLink(url);
+              void openExternalLink(url).catch((err) =>
+                notify.current?.(String(err)),
+              );
               return true;
             }
             showLinkForAnchor(link, true);

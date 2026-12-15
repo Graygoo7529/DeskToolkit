@@ -44,6 +44,7 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
       quota: { profile: kimi ? 'quota_kimi' : 'none' },
     })
     let apiAccounts = [account('Token Plan'), account('Kimi Code', true)]
+    let vaultRecords: any[] = JSON.parse(localStorage.getItem('fixture-vault') ?? '[]')
     const controls = { calls: [] as { cmd: string; args: any }[], delay: delay ?? 50, folder: 'D:\\Fixtures\\Moved', failDirectory: false, failModels: false, failKimi: false, failQuota: false, failProbe: false, kimiPartial: false }
     ;(window as any).__fixture = controls
     ;(window as any).__TAURI_INTERNALS__ = { invoke: async (cmd: string, args: any = {}) => {
@@ -88,6 +89,38 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
         return apiAccounts
       }
       if (cmd === 'delete_api_account') { apiAccounts = apiAccounts.filter((a) => a.name !== args.name); return apiAccounts }
+      if (cmd === 'get_vault_records') return vaultRecords.map(({ secret_key, ...rest }) => rest)
+      if (cmd === 'get_vault_record_key') {
+        const found = vaultRecords.find((r) => r.id === args.id)
+        if (!found) throw '密钥记录不存在'
+        return found.secret_key ?? ''
+      }
+      if (cmd === 'save_vault_record') {
+        const inp = args.input
+        const mask = (k: string) => (!k ? '未填写' : k.length <= 8 ? '••••' : `${k.slice(0, 4)}…${k.slice(-4)}`)
+        if (inp.id) {
+          vaultRecords = vaultRecords.map((r) => {
+            if (r.id !== inp.id) return r
+            const secret = inp.keepExistingKey ? r.secret_key : inp.key
+            return { ...r, name: inp.name, url: inp.url, env_key: inp.envKey ?? '', scenario: inp.scenario, notes: inp.notes, secret_key: secret, has_key: Boolean(secret), key_masked: mask(secret), updated_at: 1700000100 }
+          })
+        } else {
+          const secret = inp.key ?? ''
+          vaultRecords.push({ id: `vault-${vaultRecords.length + 1}`, name: inp.name, url: inp.url ?? '', env_key: inp.envKey ?? '', scenario: inp.scenario ?? '', notes: inp.notes ?? '', secret_key: secret, has_key: Boolean(secret), key_masked: mask(secret), color: '#A7B8EF', updated_at: 1700000100 })
+        }
+        localStorage.setItem('fixture-vault', JSON.stringify(vaultRecords))
+        return vaultRecords.map(({ secret_key, ...rest }) => rest)
+      }
+      if (cmd === 'delete_vault_record') {
+        vaultRecords = vaultRecords.filter((r) => r.id !== args.id)
+        localStorage.setItem('fixture-vault', JSON.stringify(vaultRecords))
+        return vaultRecords.map(({ secret_key, ...rest }) => rest)
+      }
+      if (cmd === 'reorder_vault_records') {
+        vaultRecords = args.ids.map((id: string) => vaultRecords.find((r) => r.id === id))
+        localStorage.setItem('fixture-vault', JSON.stringify(vaultRecords))
+        return vaultRecords.map(({ secret_key, ...rest }) => rest)
+      }
       if (cmd === 'inspect_provider') {
         const p = providers.find((p: any) => p.name === args.name)
         await new Promise((resolve) => setTimeout(resolve, controls.delay))
@@ -512,4 +545,76 @@ test('DeskAPI：Codex 与 Claude 编辑回显已配置密钥、分来源地区�
   await expect.poll(() => page.evaluate(() => (window as any).__fixture.calls.some((c: any) => c.cmd === 'check_api_model' && c.args.model === 'qwen3.7-plus'))).toBe(true)
   await page.screenshot({ path: `${REVIEW_DIR}/deskapi-probe.png` })
 })
+
+test('DeskAPI：非探测密钥备忘页面（URL/Key/使用场景注释）与启动时密码锁', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await fixture(page)
+  await idle(page)
+
+  // 1. 顶栏高度为 52px，切换至「密钥备忘」页新增记录，全程不触发任何网络探测
+  const topbarH = await page.locator('.lm-topbar').evaluate((el) => el.getBoundingClientRect().height)
+  expect(Math.round(topbarH)).toBe(52)
+
+  const probeCountBefore = await page.evaluate(
+    () => (window as any).__fixture.calls.filter((c: any) => c.cmd === 'inspect_provider' || c.cmd === 'probe_api_account').length,
+  )
+
+  await page.getByRole('tab', { name: '密钥备忘', exact: true }).click()
+  const vaultPanel = page.locator('#panel-vault')
+  await vaultPanel.getByRole('button', { name: '新增第一条备忘', exact: true }).click()
+
+  const modal = page.getByRole('dialog')
+  await modal.getByLabel('备忘名称', { exact: true }).fill('Tavily Search')
+  await modal.getByRole('button', { name: '搜索 / RAG', exact: true }).click()
+  await modal.getByLabel('备忘 URL', { exact: true }).fill('https://api.tavily.com/search')
+  await modal.getByLabel('环境变量名', { exact: true }).fill('TAVILY_API_KEY')
+  await modal.getByLabel('备忘 Key', { exact: true }).fill('tvly-prod-987654')
+  await modal.getByLabel('使用场景注释', { exact: true }).fill('TinySoul 网页检索主用密钥；环境变量 TAVILY_API_KEY，免费额度 1000 次/月。')
+  await modal.getByRole('button', { name: '保存备忘', exact: true }).click()
+
+  await expect(vaultPanel.locator('.vault-detail h3')).toHaveText('Tavily Search')
+  await expect(vaultPanel.locator('.vault-scenario-pill')).toHaveText('搜索 / RAG')
+  await expect(vaultPanel.locator('.vault-env-pill')).toHaveText('TAVILY_API_KEY')
+  await expect(vaultPanel.locator('.vault-notes-box')).toContainText('TAVILY_API_KEY')
+
+  // 显示密钥顺带自动复制，也可按填好的环境变量名一键复制真实 .env 片段，且无任何探测请求发出
+  await vaultPanel.getByRole('button', { name: '显示备忘密钥', exact: true }).click()
+  await expect(vaultPanel.getByTestId('vault-key-value')).toHaveText('tvly-prod-987654')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('tvly-prod-987654')
+
+  await vaultPanel.getByRole('button', { name: '复制 .env', exact: true }).click()
+  const copiedEnv = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copiedEnv).toContain('TAVILY_BASE_URL="https://api.tavily.com/search"')
+  expect(copiedEnv).toContain('TAVILY_API_KEY="tvly-prod-987654"')
+
+  const probeCountAfter = await page.evaluate(
+    () => (window as any).__fixture.calls.filter((c: any) => c.cmd === 'inspect_provider' || c.cmd === 'probe_api_account').length,
+  )
+  expect(probeCountAfter).toBe(probeCountBefore)
+  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-vault.png` })
+
+  // 2. 配置启动时密码保护，模拟重新启动应用后输入正确密码即免回车自动解锁
+  await page.getByRole('button', { name: '启动锁', exact: true }).click()
+  const lockDialog = page.getByRole('dialog')
+  await lockDialog.getByLabel('新启动密码', { exact: true }).fill('desk-2026')
+  await lockDialog.getByLabel('确认新密码', { exact: true }).fill('desk-2026')
+  await lockDialog.getByRole('button', { name: '启用启动密码', exact: true }).click()
+  await expect(page.getByRole('button', { name: '立即锁定', exact: true })).toBeVisible()
+
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  const lockStage = page.getByRole('main', { name: '启动密码验证界面' })
+  await expect(lockStage).toBeVisible()
+  await expect(page.locator('.scene-workspace')).toHaveCount(0)
+  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-startup-lock.png` })
+
+  // 输错并提交会提示剩余尝试次数；随后输入正确密码无需按回车/无需点按钮即刻自动解锁
+  await lockStage.getByLabel('启动密码', { exact: true }).fill('wrong')
+  await lockStage.getByRole('button', { name: '解锁进入 DeskAPI', exact: true }).click()
+  await expect(lockStage.getByRole('alert')).toContainText('还可尝试 4 次')
+
+  await lockStage.getByLabel('启动密码', { exact: true }).fill('desk-2026')
+  await expect(page.getByRole('tab', { name: '密钥备忘', exact: true })).toBeVisible()
+})
+
 

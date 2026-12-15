@@ -1,19 +1,108 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useLuminousPrefs } from "../prefs";
+import {
+  DEFAULT_TYPOGRAPHY_PREFS,
+  isDefaultTypographyPrefs,
+  useLuminousPrefs,
+} from "../prefs";
 import { Segmented } from "./Primitives";
+
+function RangeStepper({
+  label,
+  valueText,
+  value,
+  min,
+  max,
+  step,
+  defaultValue,
+  onChange,
+}: {
+  label: string;
+  valueText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  defaultValue: number;
+  onChange: (next: number) => void;
+}) {
+  const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
+  const roundStep = (raw: number) => {
+    const clamped = Math.min(max, Math.max(min, raw));
+    return Math.round(clamped * 1000) / 1000;
+  };
+  const isModified = Math.abs(value - defaultValue) > step * 0.25;
+
+  return (
+    <div className="lm-appearance-group lm-range-group">
+      <div className="lm-appearance-row">
+        <span className="lm-appearance-label">{label}</span>
+        <button
+          type="button"
+          className={`lm-appearance-val-btn tabular-nums${isModified ? " is-modified" : ""}`}
+          title={isModified ? `点击复位默认 (${defaultValue})` : "当前为默认值"}
+          onClick={() => onChange(defaultValue)}
+        >
+          {valueText}
+        </button>
+      </div>
+      <div className="lm-range-track-row">
+        <button
+          type="button"
+          className="lm-step-btn"
+          aria-label={`减小${label}`}
+          disabled={value <= min + step * 0.1}
+          onClick={() => onChange(roundStep(value - step))}
+        >
+          −
+        </button>
+        <input
+          type="range"
+          className="lm-range-input"
+          aria-label={label}
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          style={{ "--fill-pct": `${pct.toFixed(1)}%` } as CSSProperties}
+          onChange={(e) => onChange(roundStep(Number(e.target.value)))}
+        />
+        <button
+          type="button"
+          className="lm-step-btn"
+          aria-label={`增大${label}`}
+          disabled={value >= max - step * 0.1}
+          onClick={() => onChange(roundStep(value + step))}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export interface TopBarProps {
   icon?: ReactNode;
   title: string;
   subtitle?: ReactNode;
   badge?: ReactNode;
+  brandExtra?: ReactNode;
   center?: ReactNode;
   actions?: ReactNode;
   showAppearance?: boolean;
   showProseFontOption?: boolean;
+  showTypographyOptions?: boolean;
+  appearanceExtras?: ReactNode;
+  closeTitle?: string;
   className?: string;
 }
 
@@ -22,19 +111,25 @@ export function TopBar({
   title,
   subtitle,
   badge,
+  brandExtra,
   center,
   actions,
   showAppearance = true,
   showProseFontOption = false,
+  showTypographyOptions = false,
+  appearanceExtras,
+  closeTitle,
   className = "",
 }: TopBarProps) {
   const desktop = isTauri();
   const [maximized, setMaximized] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [popPos, setPopPos] = useState({ top: 44, right: 12 });
+  const [popPos, setPopPos] = useState({ top: 58, right: 12 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [prefs, setPrefs] = useLuminousPrefs();
+
+  const isStudioPopover = showTypographyOptions || Boolean(appearanceExtras);
 
   useEffect(() => {
     if (!desktop) return;
@@ -71,7 +166,9 @@ export function TopBar({
       setAppearanceOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAppearanceOpen(false);
+      if (event.key === "Escape" && !(event.target as HTMLElement | null)?.dataset?.shortcutRecording) {
+        setAppearanceOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -116,8 +213,8 @@ export function TopBar({
     if (!appearanceOpen && triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect();
       setPopPos({
-        top: Math.round(rect.bottom + 6),
-        right: Math.max(10, Math.round(window.innerWidth - rect.right)),
+        top: Math.round(rect.bottom + 7),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
       });
     }
     setAppearanceOpen((v) => !v);
@@ -146,6 +243,14 @@ export function TopBar({
             </span>
           )}
         </div>
+        {brandExtra && (
+          <div
+            className="lm-brand-extra"
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            {brandExtra}
+          </div>
+        )}
       </div>
 
       {center && <div className="lm-topbar-center">{center}</div>}
@@ -165,10 +270,10 @@ export function TopBar({
             type="button"
             className={`lm-icon-btn ${appearanceOpen ? "is-active aurora-sheath-calm" : ""}`.trim()}
             aria-label="界面外观"
-            title="界面外观（星辰画布与排版）"
+            title="界面外观与偏好设置"
             onClick={toggleAppearance}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
               <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" />
             </svg>
@@ -212,7 +317,7 @@ export function TopBar({
                 type="button"
                 className="lm-win-btn is-close"
                 aria-label="关闭窗口"
-                title="关闭"
+                title={closeTitle ?? "关闭"}
                 onClick={handleClose}
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
@@ -231,7 +336,7 @@ export function TopBar({
             role="dialog"
             aria-label="界面外观设置"
             style={{ top: popPos.top, right: popPos.right }}
-            className="lm-appearance-pop glass-elev luminous-float-box"
+            className={`lm-appearance-pop ${isStudioPopover ? "is-studio" : ""} glass-elev luminous-float-box`.trim()}
           >
             <div className="lm-appearance-group">
               <span className="lm-appearance-label">深空画布</span>
@@ -259,19 +364,103 @@ export function TopBar({
                 ]}
               />
             </div>
-            {showProseFontOption && (
+
+            {showTypographyOptions && (
               <div className="lm-appearance-group">
-                <span className="lm-appearance-label">文档阅读字体</span>
+                <span className="lm-appearance-label">阅读画布形态</span>
+                <Segmented
+                  ariaLabel="阅读画布形态"
+                  value={prefs.canvasMode}
+                  onChange={(canvasMode) => setPrefs({ canvasMode })}
+                  options={[
+                    { value: "starveil", label: "星幕无界" },
+                    { value: "sheet", label: "微晶纸页" },
+                  ]}
+                />
+              </div>
+            )}
+
+            {(showProseFontOption || showTypographyOptions) && (
+              <div className="lm-appearance-group lm-typo-section">
+                <div className="lm-appearance-row">
+                  <span className="lm-appearance-label">字体风格</span>
+                  {showTypographyOptions && !isDefaultTypographyPrefs(prefs) && (
+                    <button
+                      type="button"
+                      className="lm-typo-reset-btn"
+                      onClick={() => setPrefs({ ...DEFAULT_TYPOGRAPHY_PREFS })}
+                    >
+                      重置排版
+                    </button>
+                  )}
+                </div>
                 <Segmented
                   ariaLabel="文档阅读字体"
                   value={prefs.proseFont}
                   onChange={(proseFont) => setPrefs({ proseFont })}
                   options={[
                     { value: "sans", label: "现代无衬线" },
-                    { value: "serif", label: "思源衬线" },
+                    { value: "serif", label: "思源宋体" },
+                    { value: "noto_all", label: "全局思源宋" },
                   ]}
                 />
               </div>
+            )}
+
+            {showTypographyOptions && (
+              <>
+                <RangeStepper
+                  label="正文字号"
+                  value={prefs.proseSize}
+                  valueText={`${prefs.proseSize}px`}
+                  min={12}
+                  max={24}
+                  step={1}
+                  defaultValue={DEFAULT_TYPOGRAPHY_PREFS.proseSize}
+                  onChange={(proseSize) => setPrefs({ proseSize })}
+                />
+
+                <RangeStepper
+                  label="代码块字号"
+                  value={prefs.codeSize}
+                  valueText={`${prefs.codeSize}px`}
+                  min={11}
+                  max={20}
+                  step={1}
+                  defaultValue={DEFAULT_TYPOGRAPHY_PREFS.codeSize}
+                  onChange={(codeSize) => setPrefs({ codeSize })}
+                />
+
+                <RangeStepper
+                  label="正文行距"
+                  value={prefs.proseLineHeight}
+                  valueText={`${prefs.proseLineHeight.toFixed(2)}×`}
+                  min={1.45}
+                  max={2.2}
+                  step={0.05}
+                  defaultValue={DEFAULT_TYPOGRAPHY_PREFS.proseLineHeight}
+                  onChange={(proseLineHeight) => setPrefs({ proseLineHeight })}
+                />
+
+                <RangeStepper
+                  label="字间距"
+                  value={prefs.proseTracking}
+                  valueText={
+                    Math.abs(prefs.proseTracking) < 0.001
+                      ? "标准 0em"
+                      : `${prefs.proseTracking > 0 ? "+" : ""}${prefs.proseTracking.toFixed(3)}em`
+                  }
+                  min={-0.02}
+                  max={0.1}
+                  step={0.005}
+                  defaultValue={DEFAULT_TYPOGRAPHY_PREFS.proseTracking}
+                  onChange={(proseTracking) => setPrefs({ proseTracking })}
+                />
+              </>
+            )}
+
+            {appearanceExtras && (
+              <div className="lm-appearance-extras">{appearanceExtras}</div>
             )}
           </div>,
           document.body,

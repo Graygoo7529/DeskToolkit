@@ -4,10 +4,17 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -61,6 +68,7 @@ impl Workspace {
 struct AppState {
     data_dir: Option<String>,
     suggested_dir: String,
+    close_to_tray: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,16 +76,21 @@ struct Loaded {
     data_dir: String,
     workspace: Workspace,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 struct Config {
+    #[serde(default)]
     data_dir: String,
+    #[serde(default)]
+    close_to_tray: bool,
 }
 struct Session {
     path: PathBuf,
     snapshot: store::Snapshot,
 }
 struct StorageLock(Mutex<Option<Session>>);
+struct TrayHosting(AtomicBool);
+const TRAY_ID: &str = "desktodo-tray";
 mod store;
 
 fn default_true() -> bool {
@@ -368,20 +381,93 @@ fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?
         .join("desktodo-config.json"))
 }
-fn configured_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+fn parse_config_bytes(bytes: &[u8]) -> Result<Config, String> {
+    serde_json::from_slice(bytes).map_err(|e| format!("目录配置无法读取：{e}"))
+}
+fn read_config(app: &AppHandle) -> Result<Config, String> {
     let path = config_path(app)?;
     match fs::read(&path) {
-        Ok(bytes) => {
-            let config: Config =
-                serde_json::from_slice(&bytes).map_err(|e| format!("目录配置无法读取：{e}"))?;
-            if !Path::new(&config.data_dir).is_absolute() {
-                return Err("已配置的数据目录不是绝对路径".into());
-            }
-            Ok(Some(PathBuf::from(config.data_dir)))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(bytes) => parse_config_bytes(&bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(format!("读取目录配置失败：{e}")),
     }
+}
+fn write_config(app: &AppHandle, config: &Config) -> Result<(), String> {
+    let path = config_path(app)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
+    }
+    store::atomic_write(
+        &path,
+        &serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?,
+    )
+}
+fn configured_dir(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    let config = read_config(app)?;
+    let trimmed = config.data_dir.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if !Path::new(trimmed).is_absolute() {
+        return Err("已配置的数据目录不是绝对路径".into());
+    }
+    Ok(Some(PathBuf::from(trimmed)))
+}
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+fn sync_tray_icon(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        if let Some(existing) = app.tray_by_id(TRAY_ID) {
+            existing.set_visible(true).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        let show_item =
+            MenuItem::with_id(app, "show", "显示 DeskTodo", true, None::<&str>).map_err(|e| e.to_string())?;
+        let quit_item =
+            MenuItem::with_id(app, "quit", "退出 DeskTodo", true, None::<&str>).map_err(|e| e.to_string())?;
+        let menu = Menu::with_items(app, &[&show_item, &quit_item]).map_err(|e| e.to_string())?;
+
+        let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+            .tooltip("DeskTodo · 点击唤出工作台")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, event| match event.id.as_ref() {
+                "show" => show_main_window(app),
+                "quit" => {
+                    let _ = app.emit("desktodo://quit-requested", ());
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(650));
+                        handle.exit(0);
+                    });
+                }
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main_window(tray.app_handle());
+                }
+            });
+        if let Some(icon) = app.default_window_icon().cloned() {
+            builder = builder.icon(icon);
+        }
+        builder
+            .build(app)
+            .map_err(|e| format!("创建系统托盘失败：{e}"))?;
+    } else if let Some(existing) = app.tray_by_id(TRAY_ID) {
+        let _ = existing.set_visible(false);
+    }
+    Ok(())
 }
 #[tauri::command]
 fn get_state(app: AppHandle) -> Result<AppState, String> {
@@ -391,10 +477,36 @@ fn get_state(app: AppHandle) -> Result<AppState, String> {
         .or_else(|_| app.path().home_dir())
         .map_err(|e| e.to_string())?
         .join("DeskTodo");
+    let config = read_config(&app)?;
     Ok(AppState {
         data_dir: configured_dir(&app)?.map(|p| p.to_string_lossy().into()),
         suggested_dir: suggested.to_string_lossy().into(),
+        close_to_tray: config.close_to_tray,
     })
+}
+#[tauri::command]
+fn set_close_to_tray(
+    app: AppHandle,
+    tray_state: tauri::State<TrayHosting>,
+    enabled: bool,
+) -> Result<bool, String> {
+    let mut config = read_config(&app)?;
+    config.close_to_tray = enabled;
+    write_config(&app, &config)?;
+    tray_state.0.store(enabled, Ordering::Relaxed);
+    sync_tray_icon(&app, enabled)?;
+    Ok(enabled)
+}
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
 }
 fn install_session(
     session: &mut Option<Session>,
@@ -427,13 +539,12 @@ fn set_data_dir(
     let path = PathBuf::from(path.trim());
     let snapshot = store::prepare(&path, &seed)?;
     let dir = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let existing = read_config(&app).unwrap_or_default();
     let config = Config {
         data_dir: dir.to_string_lossy().into(),
+        close_to_tray: existing.close_to_tray,
     };
-    store::atomic_write(
-        &config_path(&app)?,
-        &serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?,
-    )?;
+    write_config(&app, &config)?;
     Ok(install_session(&mut session, dir, snapshot))
 }
 #[tauri::command]
@@ -487,20 +598,74 @@ fn open_data_dir(app: AppHandle) -> Result<(), String> {
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
 }
+
+fn validate_external_url(raw: &str) -> Result<&str, String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("mailto:") {
+        r
+    } else {
+        return Err("仅支持打开 http、https 或 mailto 链接".into());
+    };
+    if rest.trim().is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("链接地址无效".into());
+    }
+    Ok(trimmed)
+}
+
+#[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let target = validate_external_url(&url)?;
+    app.opener()
+        .open_url(target, None::<&str>)
+        .map_err(|e| format!("打开外部链接失败：{e}"))
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(StorageLock(Mutex::new(None)))
+        .manage(TrayHosting(AtomicBool::new(false)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            if let Ok(cfg) = read_config(app.handle()) {
+                if cfg.close_to_tray {
+                    app.state::<TrayHosting>().0.store(true, Ordering::Relaxed);
+                    let _ = sync_tray_icon(app.handle(), true);
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main"
+                    && window
+                        .app_handle()
+                        .state::<TrayHosting>()
+                        .0
+                        .load(Ordering::Relaxed)
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            set_close_to_tray,
+            hide_to_tray,
+            exit_app,
             load_workspace,
             set_data_dir,
             save_workspace,
             preserve_and_reload,
             open_note_file,
             open_data_dir,
+            open_external_url,
             launch_item,
             path_kind
         ])
@@ -536,5 +701,44 @@ mod launch_tests {
         fs::write(&doc, b"# hello").unwrap();
         assert_eq!(infer_path_kind(&doc), "file");
         assert_eq!(infer_path_kind(&dir.path().join("nope.txt")), "missing");
+    }
+
+    #[test]
+    fn config_deserializes_legacy_and_tray_hosting_fields() {
+        let legacy = parse_config_bytes(br#"{"dataDir":"D:\\DeskTodo"}"#).unwrap();
+        assert_eq!(
+            legacy,
+            Config {
+                data_dir: r"D:\DeskTodo".into(),
+                close_to_tray: false,
+            }
+        );
+        let tray_only = parse_config_bytes(br#"{"closeToTray":true}"#).unwrap();
+        assert_eq!(
+            tray_only,
+            Config {
+                data_dir: String::new(),
+                close_to_tray: true,
+            }
+        );
+    }
+
+    #[test]
+    fn validates_external_http_https_and_mailto_urls() {
+        assert_eq!(
+            validate_external_url(" https://tinysoul.example/docs?q=1#top ").unwrap(),
+            "https://tinysoul.example/docs?q=1#top"
+        );
+        assert_eq!(
+            validate_external_url("http://127.0.0.1:8080/api").unwrap(),
+            "http://127.0.0.1:8080/api"
+        );
+        assert_eq!(
+            validate_external_url("mailto:dev@example.com").unwrap(),
+            "mailto:dev@example.com"
+        );
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/System32/cmd.exe").is_err());
+        assert!(validate_external_url("https://").is_err());
     }
 }

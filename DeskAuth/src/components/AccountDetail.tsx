@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { AuroraButton } from '@desktoolkit/ui'
 import { api } from '../api'
 import {
@@ -46,6 +46,13 @@ export default function AccountDetail({
   const alive = useRef(true)
   const version = useRef(0)
   const copiedTimer = useRef<number>()
+  const detailScrollRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (detailScrollRef.current) {
+      detailScrollRef.current.scrollTop = 0
+    }
+  }, [account.id])
 
   useEffect(() => {
     version.current++
@@ -139,7 +146,7 @@ export default function AccountDetail({
         {items.length ? (
           <div className="contact-list">
             {items.map((c, i) => (
-              <div className="contact-card" key={c.id}>
+              <div className="contact-card aurora-sheath-hover" key={c.id}>
                 <div className="contact-card-main">
                   <div>
                     <div className="contact-card-value">
@@ -201,42 +208,73 @@ export default function AccountDetail({
       style={{ '--account-color': account.color } as CSSProperties}
     >
       <header className="detail-header">
-        <div className="avatar large">{account.platform.slice(0, 2)}</div>
-        <div className="detail-title">
-          <h2>
-            {account.platform}
-            {account.group && <span className="tag">{account.group}</span>}
-          </h2>
-          <p className="selectable">{account.alias || account.username}</p>
-        </div>
-        <button
-          className={`icon-btn ${account.favorite ? 'favorited' : ''}`}
-          aria-label={account.favorite ? '取消收藏' : '收藏账户'}
-          disabled={busy}
-          onClick={() => void act(async () => onChange(await api.favorite(account.id, !account.favorite)))}
-        >
-          <Icon name="star" />
-        </button>
-        {account.website && (
+        <div className="detail-header-top">
+          <div className="avatar large">{account.platform.slice(0, 2)}</div>
+          <div className="detail-title">
+            <h2>
+              <span className="detail-platform-name">{account.platform}</span>
+              {account.group && <span className="tag">{account.group}</span>}
+            </h2>
+            <div className="detail-sub-row">
+              <p className="selectable detail-identity-sub">{account.alias || account.username}</p>
+              <div className="hero-vault-badges" aria-hidden="true">
+                {account.totp && <span className="vault-chip is-2fa">2FA 动态保护</span>}
+                {account.hasPassword && <span className="vault-chip">密钥就绪</span>}
+              </div>
+              {account.website && (
+                <button
+                  className="website-line is-inline"
+                  aria-label="打开平台主页"
+                  title={account.website}
+                  disabled={busy}
+                  onClick={() => void act(() => api.openWebsite(account.id))}
+                >
+                  <Icon name="link" size={11.5} />
+                  <span>{account.website.replace(/^https?:\/\//i, '')}</span>
+                  <Icon name="external" size={10.5} />
+                </button>
+              )}
+              {account.tags.length > 0 && (
+                <div className="account-tags is-inline">
+                  {account.tags.map((t) => (
+                    <span className="tag" key={t}>
+                      # {t}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
           <button
-            className="btn homepage-button aurora-sheath-hover"
-            title={account.website}
+            className={`icon-btn ${account.favorite ? 'favorited' : ''}`}
+            aria-label={account.favorite ? '取消收藏' : '收藏账户'}
             disabled={busy}
-            onClick={() => void act(() => api.openWebsite(account.id))}
+            onClick={() => void act(async () => onChange(await api.favorite(account.id, !account.favorite)))}
           >
-            <Icon name="external" size={14} />
-            平台主页
+            <Icon name="star" />
           </button>
-        )}
-        <button className="btn aurora-sheath-hover" onClick={onEdit}>
-          <Icon name="edit" size={14} />
-          编辑
-        </button>
+          {account.website && (
+            <button
+              className="btn homepage-button aurora-sheath-hover"
+              title={account.website}
+              disabled={busy}
+              onClick={() => void act(() => api.openWebsite(account.id))}
+            >
+              <Icon name="external" size={14} />
+              平台主页
+            </button>
+          )}
+          <button className="btn aurora-sheath-hover" onClick={onEdit}>
+            <Icon name="edit" size={14} />
+            编辑
+          </button>
+        </div>
       </header>
 
-      <div className="detail-scroll">
-        <div className="account-access-grid">
-          <section className="credentials-card" aria-label="登录信息">
+      <div ref={detailScrollRef} className="detail-scroll">
+        <div className="detail-focal-body">
+          <div className="account-access-grid">
+          <section className="credentials-card aurora-sheath-hover" aria-label="登录信息">
             <div className="section-heading">
               <strong>
                 <Icon name="key" size={15} />
@@ -265,9 +303,26 @@ export default function AccountDetail({
               <div className="credential-label">密码</div>
               <span
                 data-testid="password-value"
-                className={`credential-value password-value mono selectable ${password === null ? 'masked' : ''}`}
+                className={`credential-value password-value mono selectable ${password === null ? 'masked' : 'is-revealed'}`}
               >
-                {account.hasPassword ? (password ?? '••••••••••••') : '尚未记录'}
+                {!account.hasPassword
+                  ? '尚未记录'
+                  : password === null
+                    ? '••••••••••••'
+                    : Array.from(password).map((ch, idx) => (
+                        <span
+                          key={idx}
+                          className={
+                            /\d/.test(ch)
+                              ? 'pw-digit'
+                              : /[A-Za-z]/.test(ch)
+                                ? 'pw-alpha'
+                                : 'pw-symbol'
+                          }
+                        >
+                          {ch}
+                        </span>
+                      ))}
               </span>
               <button
                 className="icon-btn"
@@ -300,59 +355,41 @@ export default function AccountDetail({
             onRecordRecent={onRecordRecent}
             notify={notify}
           />
-        </div>
-
-        {account.website && (
-          <button
-            className="website-line"
-            aria-label="打开平台主页"
-            title={account.website}
-            disabled={busy}
-            onClick={() => void act(() => api.openWebsite(account.id))}
-          >
-            <Icon name="link" size={13} />
-            <span>{account.website}</span>
-            <Icon name="external" size={12} />
-          </button>
-        )}
-
-        {account.tags.length > 0 && (
-          <div className="account-tags">
-            {account.tags.map((t) => (
-              <span className="tag" key={t}>
-                # {t}
-              </span>
-            ))}
           </div>
-        )}
 
-        <div className="contacts-grid">
-          {contacts('phones')}
-          {contacts('emails')}
+          <div className="contacts-grid">
+            {contacts('phones')}
+            {contacts('emails')}
+          </div>
+
+          {account.notes && (
+            <section className="notes-section">
+              <div className="section-heading">
+                <strong>
+                  <Icon name="book" size={14} />
+                  账户备注
+                </strong>
+              </div>
+              <p className="notes selectable">{account.notes}</p>
+            </section>
+          )}
         </div>
 
-        {account.notes && (
-          <section className="notes-section">
-            <div className="section-heading">
-              <strong>
-                <Icon name="book" size={15} />
-                账户备注
-              </strong>
-            </div>
-            <p className="notes selectable">{account.notes}</p>
-          </section>
-        )}
-
-        <dl className="account-timestamps tabular-nums">
-          <dt>创建时间</dt>
-          <dd>{timestamp(account.createdAt)}</dd>
-          <dt>最近更新</dt>
-          <dd>{timestamp(account.updatedAt)}</dd>
-          <dt>密码更新</dt>
-          <dd>{account.hasPassword ? timestamp(account.passwordUpdatedAt) : '尚未记录'}</dd>
-        </dl>
-
-        <div className="danger-zone">
+        <footer className="detail-footer-bar tabular-nums">
+          <div className="detail-timestamps-inline">
+            <span>
+              <em>创建</em> {timestamp(account.createdAt)}
+            </span>
+            <i aria-hidden="true" />
+            <span>
+              <em>更新</em> {timestamp(account.updatedAt)}
+            </span>
+            <i aria-hidden="true" />
+            <span>
+              <em>密钥更新</em>{' '}
+              {account.hasPassword ? timestamp(account.passwordUpdatedAt) : '尚未记录'}
+            </span>
+          </div>
           <button
             className="text-btn danger"
             onClick={() => {
@@ -360,10 +397,10 @@ export default function AccountDetail({
               setError('')
             }}
           >
-            <Icon name="trash" size={14} />
+            <Icon name="trash" size={13.5} />
             删除账户
           </button>
-        </div>
+        </footer>
       </div>
 
       {deleting && (

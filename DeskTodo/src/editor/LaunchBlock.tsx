@@ -417,10 +417,9 @@ export default function LaunchPaper({
             <div className="launch-empty" onClick={() => openEditor("new")} role="button" tabIndex={0}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEditor("new"); } }}>
               <span className="launch-empty-icon">⚡</span>
-              <div>
-                <strong>拖入文件夹、应用程序或文档，或点击添加</strong>
-                <small>支持目录、软件快捷方式、参考网页及多行 PowerShell / CMD 命令单击启动</small>
-              </div>
+              <span className="launch-empty-line">
+                拖入文件夹、应用、文档或点击上方「＋ 添加」，亦支持网页与终端命令一键启动
+              </span>
             </div>
           ) : (
             <PointerSortable

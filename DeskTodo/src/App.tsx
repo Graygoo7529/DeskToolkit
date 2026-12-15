@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/core";
-import { AuroraButton, StageBackdropFx, StageCrest, TopBar } from "@desktoolkit/ui";
+import {
+  AuroraButton,
+  HorizontalScrollStrip,
+  LuminousSwitch,
+  StageBackdropFx,
+  StageCrest,
+  TopBar,
+} from "@desktoolkit/ui";
 import {
   colors,
   createWorkspace,
@@ -13,7 +21,9 @@ import {
 import {
   changeDirectory,
   desktop,
+  exitDesktopApp,
   getStorageState,
+  hideMainWindowToTray,
   legacyWorkspace,
   openNoteFile,
   persistSync,
@@ -21,10 +31,22 @@ import {
   readViewState,
   readWorkspace,
   SaveQueue,
+  setCloseToTrayPref,
   writeViewState,
   type Loaded,
   type ViewState,
 } from "./storage";
+import {
+  DEFAULT_SHORTCUTS,
+  formatShortcutLabel,
+  isDefaultShortcuts,
+  matchesShortcut,
+  readDeskTodoLocalPrefs,
+  recordShortcutFromEvent,
+  writeDeskTodoLocalPrefs,
+  type DeskTodoLocalPrefs,
+  type ShortcutConfig,
+} from "./shortcuts";
 import DirectoryForm from "./DirectoryForm";
 import Modal from "./Modal";
 import Icon from "./Icons";
@@ -37,6 +59,7 @@ import {
 } from "./editor/markdownSections";
 import SortableList from "./SortableList";
 import FolderMenu from "./FolderMenu";
+import NebulaSplash from "./NebulaSplash";
 
 const AUTOSAVE_DELAY = 5000;
 
@@ -55,12 +78,27 @@ export default function App() {
   const [clusterId, setClusterId] = useState("");
   const [noteId, setNoteId] = useState("");
 
+  const [closeToTray, setCloseToTray] = useState(false);
+  const closeToTrayRef = useRef(false);
+  const [localPrefs, setLocalPrefs] = useState<DeskTodoLocalPrefs>(() =>
+    readDeskTodoLocalPrefs(),
+  );
+  const [recordingKey, setRecordingKey] = useState<keyof ShortcutConfig | null>(null);
+
   const [search, setSearch] = useState("");
-  const [searchScope, setSearchScope] = useState<SearchScope>("folder");
-  const [globalDropdownOpen, setGlobalDropdownOpen] = useState(false);
+  const [searchScope, setSearchScope] = useState<SearchScope>("global");
+  const [searchPopoverOpen, setSearchPopoverOpen] = useState(false);
+  const [searchPopPos, setSearchPopPos] = useState({ top: 58, right: 90 });
   const [activeHitIdx, setActiveHitIdx] = useState(0);
-  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const searchPopRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [tabsOverflowing, setTabsOverflowing] = useState(false);
+  const [tabListOpen, setTabListOpen] = useState(false);
+  const [tabListPos, setTabListPos] = useState({ top: 96, right: 24 });
+  const tabListTriggerRef = useRef<HTMLButtonElement>(null);
+  const tabListPopRef = useRef<HTMLDivElement>(null);
 
   const [source, setSource] = useState(false);
   const [outlinePinned, setOutlinePinned] = useState(false);
@@ -91,6 +129,23 @@ export default function App() {
   const restoreScrollTop = useRef(0);
   const viewSaveTimer = useRef<number | null>(null);
   const [historyCap, setHistoryCap] = useState({ undo: false, redo: false });
+
+  closeToTrayRef.current = closeToTray;
+
+  const updateLocalPrefs = useCallback((patch: Partial<DeskTodoLocalPrefs>) => {
+    setLocalPrefs(writeDeskTodoLocalPrefs(patch));
+  }, []);
+
+  const handleToggleCloseToTray = useCallback(async (enabled: boolean) => {
+    try {
+      const next = await setCloseToTrayPref(enabled);
+      closeToTrayRef.current = next;
+      setCloseToTray(next);
+      setToast(next ? "已开启关闭后后台托盘托管" : "已关闭后台托盘托管");
+    } catch (e) {
+      setToast("后台托管设置失败：" + errorText(e));
+    }
+  }, []);
 
   const saveViewState = useCallback(() => {
     if (!pathRef.current || !viewState.current.clusterId || !viewState.current.noteId) return;
@@ -143,7 +198,7 @@ export default function App() {
     setWorkspaceEpoch((epoch) => epoch + 1);
     setSource(viewState.current.source);
     setSearch("");
-    setGlobalDropdownOpen(false);
+    setSearchPopoverOpen(false);
     setClusterId(selectedCluster.id);
     setNoteId(selectedNoteId);
     setSetup(false);
@@ -159,6 +214,9 @@ export default function App() {
     try {
       const state = await getStorageState();
       setSuggested(state.suggestedDir);
+      const trayEnabled = Boolean(state.closeToTray);
+      closeToTrayRef.current = trayEnabled;
+      setCloseToTray(trayEnabled);
       if (state.dataDir) load(await readWorkspace());
       else {
         setOldWorkspace(legacyWorkspace());
@@ -296,7 +354,6 @@ export default function App() {
   const visibleNotes = useMemo(() => {
     if (!cluster) return [];
     if (!search.trim() || searchScope === "global") return cluster.notes;
-    // Title-prioritized ordering within the current folder when searching
     return searchHits.map((h) => h.note);
   }, [cluster, search, searchScope, searchHits]);
 
@@ -305,18 +362,84 @@ export default function App() {
     [note?.content],
   );
 
-  const switchNote = (id: string) => {
+  const noteTodoSummary = useMemo(() => {
+    if (!note?.content) return { done: 0, total: 0 };
+    let done = 0;
+    let total = 0;
+    let fence: string | null = null;
+    let inTodoBlock = false;
+    for (const line of note.content.split(/\r?\n/)) {
+      const openOrClose = /^(`{3,})(.*)$/.exec(line.trim());
+      if (openOrClose) {
+        if (!fence) {
+          fence = openOrClose[1];
+          const lang = openOrClose[2].trim().split(/\s+/)[0]?.toLowerCase() || "";
+          inTodoBlock = lang === "todo";
+          continue;
+        }
+        if (openOrClose[1].length >= fence.length && !openOrClose[2].trim()) {
+          fence = null;
+          inTodoBlock = false;
+          continue;
+        }
+      }
+      if (fence && !inTodoBlock) continue;
+      const m = /^\s*[-*+]\s+\[([ xX])\](?:\s|$)/.exec(line);
+      if (m) {
+        total++;
+        if (m[1].toLowerCase() === "x") done++;
+      }
+    }
+    return { done, total };
+  }, [note?.content]);
+
+  const switchNote = useCallback((id: string) => {
     restoreScrollTop.current = 0;
     setNoteId(id);
     setSource(false);
-  };
+  }, []);
+
+  const cycleNoteTab = useCallback(
+    (step: -1 | 1) => {
+      if (visibleNotes.length <= 1) return;
+      const idx = visibleNotes.findIndex((n) => n.id === noteId);
+      const base = idx >= 0 ? idx : 0;
+      const next = visibleNotes[(base + step + visibleNotes.length) % visibleNotes.length];
+      if (next) switchNote(next.id);
+    },
+    [visibleNotes, noteId, switchNote],
+  );
+
+  const openSearchPopover = useCallback((forceScope?: SearchScope) => {
+    if (forceScope) setSearchScope(forceScope);
+    if (searchTriggerRef.current) {
+      const rect = searchTriggerRef.current.getBoundingClientRect();
+      setSearchPopPos({
+        top: Math.round(rect.bottom + 7),
+        right: Math.max(14, Math.round(window.innerWidth - rect.right - 20)),
+      });
+    }
+    setSearchPopoverOpen(true);
+    window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+  }, []);
+
+  const toggleSearchPopover = useCallback(() => {
+    if (searchPopoverOpen) {
+      setSearchPopoverOpen(false);
+    } else {
+      openSearchPopover();
+    }
+  }, [openSearchPopover, searchPopoverOpen]);
 
   const jumpToSearchHit = (targetClusterId: string, targetNoteId: string) => {
     restoreScrollTop.current = 0;
     setClusterId(targetClusterId);
     setNoteId(targetNoteId);
     setSource(false);
-    setGlobalDropdownOpen(false);
+    setSearchPopoverOpen(false);
   };
 
   const addNote = useCallback(() => {
@@ -329,7 +452,7 @@ export default function App() {
       ),
     });
     setSearch("");
-    setGlobalDropdownOpen(false);
+    setSearchPopoverOpen(false);
     setSource(false);
     setNoteId(n.id);
     requestAnimationFrame(() => title.current?.select());
@@ -493,22 +616,78 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Dismiss global search dropdown on outside click
+  // Dismiss TopBar floating search popover on outside click
   useEffect(() => {
-    if (!globalDropdownOpen) return;
+    if (!searchPopoverOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
-        setGlobalDropdownOpen(false);
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        searchPopRef.current?.contains(target) ||
+        searchTriggerRef.current?.contains(target)
+      ) {
+        return;
       }
+      setSearchPopoverOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [globalDropdownOpen]);
+  }, [searchPopoverOpen]);
 
-  // Global keyboard shortcuts (Ctrl+Shift+N, Ctrl+S, Ctrl+K, Ctrl+Shift+F)
+  // Dismiss overflow tab quick-picker on outside click / Escape
+  useEffect(() => {
+    if (!tabListOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        tabListPopRef.current?.contains(target) ||
+        tabListTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setTabListOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTabListOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [tabListOpen]);
+
+  // Shortcut key-capture listener when user clicks a shortcut pill in Appearance preferences
+  useEffect(() => {
+    if (!recordingKey) return;
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        setRecordingKey(null);
+        return;
+      }
+      const recorded = recordShortcutFromEvent(e);
+      if (!recorded) return;
+      updateLocalPrefs({
+        shortcuts: {
+          ...localPrefs.shortcuts,
+          [recordingKey]: recorded,
+        },
+      });
+      setRecordingKey(null);
+    };
+    window.addEventListener("keydown", onCapture, true);
+    return () => window.removeEventListener("keydown", onCapture, true);
+  }, [recordingKey, localPrefs.shortcuts, updateLocalPrefs]);
+
+  // Global keyboard shortcuts (customizable Shift+Escape / Ctrl+Tab / Ctrl+K + Ctrl+Shift+N / Ctrl+S / Ctrl+Shift+F)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        recordingKey ||
         e.isComposing ||
         setup ||
         storageOpen ||
@@ -517,6 +696,21 @@ export default function App() {
         deletingFolderId ||
         reloading
       ) {
+        return;
+      }
+      if (matchesShortcut(e, localPrefs.shortcuts.prevTab)) {
+        e.preventDefault();
+        cycleNoteTab(-1);
+        return;
+      }
+      if (matchesShortcut(e, localPrefs.shortcuts.nextTab)) {
+        e.preventDefault();
+        cycleNoteTab(1);
+        return;
+      }
+      if (matchesShortcut(e, localPrefs.shortcuts.openSearch)) {
+        e.preventDefault();
+        openSearchPopover();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n") {
@@ -531,25 +725,25 @@ export default function App() {
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        setSearchScope("global");
-        setGlobalDropdownOpen(true);
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        openSearchPopover("global");
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
-        if (searchScope === "global") setGlobalDropdownOpen(true);
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        updateLocalPrefs({ sidebarCollapsed: !localPrefs.sidebarCollapsed });
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [
+    recordingKey,
+    localPrefs.shortcuts,
+    localPrefs.sidebarCollapsed,
+    updateLocalPrefs,
+    cycleNoteTab,
+    openSearchPopover,
     addNote,
     save,
-    searchScope,
     setup,
     storageOpen,
     folderDialog,
@@ -624,15 +818,24 @@ export default function App() {
     };
   }, []);
 
-  // Flush pending saves cleanly before native window close (no background tray hosting)
+  // Flush pending saves cleanly before native window close or hide-to-tray, plus tray quit flush
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenClose: (() => void) | undefined;
+    let unlistenQuit: (() => void) | undefined;
     let cancelled = false;
     if (desktop) {
       void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
         const win = getCurrentWindow();
         const dispose = await win.onCloseRequested(async (event) => {
           saveViewState();
+          if (closeToTrayRef.current) {
+            event.preventDefault();
+            if (closeNeeded.current) {
+              void flushPending().catch(() => undefined);
+            }
+            await hideMainWindowToTray().catch(() => undefined);
+            return;
+          }
           if (!closeNeeded.current) return;
           event.preventDefault();
           try {
@@ -645,12 +848,25 @@ export default function App() {
           }
         });
         if (cancelled) dispose();
-        else unlisten = dispose;
+        else unlistenClose = dispose;
+      });
+
+      void import("@tauri-apps/api/event").then(async ({ listen }) => {
+        const dispose = await listen("desktodo://quit-requested", async () => {
+          saveViewState();
+          if (closeNeeded.current) {
+            await flushPending().catch(() => undefined);
+          }
+          await exitDesktopApp();
+        });
+        if (cancelled) dispose();
+        else unlistenQuit = dispose;
       });
     }
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlistenClose?.();
+      unlistenQuit?.();
     };
   }, [flushPending, saveViewState]);
 
@@ -694,7 +910,7 @@ export default function App() {
     }
   }, []);
 
-  const topbarIcon = <img src="/app-icon.svg" width="22" height="22" alt="" />;
+  const topbarIcon = <img src="/app-icon.svg" width="24" height="24" alt="" />;
   const saveTone =
     saveState === "saved"
       ? "ok"
@@ -704,11 +920,88 @@ export default function App() {
           ? "warn"
           : "error";
 
+  const appearanceExtras = (
+    <>
+      <div className="pref-section">
+        <div className="lm-appearance-row">
+          <span className="lm-appearance-label">快捷键（点击键帽录制）</span>
+          {!isDefaultShortcuts(localPrefs.shortcuts) && (
+            <button
+              type="button"
+              className="pref-reset-btn"
+              onClick={() => updateLocalPrefs({ shortcuts: DEFAULT_SHORTCUTS })}
+            >
+              恢复默认
+            </button>
+          )}
+        </div>
+        <div className="shortcut-config-list">
+          {(
+            [
+              ["prevTab", "向前切换便签"],
+              ["nextTab", "向后切换便签"],
+              ["openSearch", "唤出顶栏搜索"],
+            ] as const
+          ).map(([key, label]) => {
+            const isRec = recordingKey === key;
+            return (
+              <div key={key} className="shortcut-config-row">
+                <span>{label}</span>
+                <button
+                  type="button"
+                  data-shortcut-recording={isRec ? "true" : undefined}
+                  aria-label={`配置${label}快捷键`}
+                  className={`shortcut-keycap ${isRec ? "is-recording aurora-sheath" : "aurora-sheath-hover"}`}
+                  onClick={() => setRecordingKey(isRec ? null : key)}
+                >
+                  {isRec ? "请按键…" : formatShortcutLabel(localPrefs.shortcuts[key])}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="pref-section pref-switches">
+        <div className="pref-switch-row">
+          <div>
+            <strong>星云启动动画</strong>
+            <small>启动时呈现轻量深空星环绽放过渡</small>
+          </div>
+          <LuminousSwitch
+            label="星云启动动画"
+            checked={localPrefs.launchSplash}
+            onChange={(launchSplash) => updateLocalPrefs({ launchSplash })}
+          />
+        </div>
+        <div className="pref-switch-row">
+          <div>
+            <strong>关闭后后台托管</strong>
+            <small>点击右上角关闭时驻留系统托盘秒开唤出</small>
+          </div>
+          <LuminousSwitch
+            label="关闭后后台托管"
+            checked={closeToTray}
+            onChange={(enabled) => void handleToggleCloseToTray(enabled)}
+          />
+        </div>
+      </div>
+    </>
+  );
+
   if (starting) {
     return (
       <div className="app-shell luminous-stage">
         <StageBackdropFx />
-        <TopBar icon={topbarIcon} title="DeskTodo" subtitle="随手记，慢慢做。" showProseFontOption />
+        <NebulaSplash ready={false} enabled={localPrefs.launchSplash} />
+        <TopBar
+          icon={topbarIcon}
+          title="DeskTodo"
+          subtitle="随手记，慢慢做。"
+          showTypographyOptions
+          appearanceExtras={appearanceExtras}
+          closeTitle={closeToTray ? "隐藏到系统托盘（已开启后台托管）" : "关闭"}
+        />
         <StageCrest active />
         <div className="center-screen">
           <img src="/app-icon.svg" width="52" alt="" />
@@ -722,7 +1015,15 @@ export default function App() {
     return (
       <div className="app-shell luminous-stage">
         <StageBackdropFx />
-        <TopBar icon={topbarIcon} title="DeskTodo" subtitle="随手记，慢慢做。" showProseFontOption />
+        <NebulaSplash ready enabled={localPrefs.launchSplash} />
+        <TopBar
+          icon={topbarIcon}
+          title="DeskTodo"
+          subtitle="随手记，慢慢做。"
+          showTypographyOptions
+          appearanceExtras={appearanceExtras}
+          closeTitle={closeToTray ? "隐藏到系统托盘（已开启后台托管）" : "关闭"}
+        />
         <StageCrest />
         <div className="center-screen">
           <div className="setup-card glass-elev luminous-float-box">
@@ -761,7 +1062,15 @@ export default function App() {
     return (
       <div className="app-shell luminous-stage">
         <StageBackdropFx />
-        <TopBar icon={topbarIcon} title="DeskTodo" subtitle="随手记，慢慢做。" showProseFontOption />
+        <NebulaSplash ready enabled={localPrefs.launchSplash} />
+        <TopBar
+          icon={topbarIcon}
+          title="DeskTodo"
+          subtitle="随手记，慢慢做。"
+          showTypographyOptions
+          appearanceExtras={appearanceExtras}
+          closeTitle={closeToTray ? "隐藏到系统托盘（已开启后台托管）" : "关闭"}
+        />
         <StageCrest />
         <div className="center-screen lm-awaken">
           <div className="setup-card glass-elev luminous-float-box">
@@ -790,34 +1099,239 @@ export default function App() {
   return (
     <div className="app-shell luminous-stage">
       <StageBackdropFx />
+      <NebulaSplash ready enabled={localPrefs.launchSplash} />
 
       <TopBar
         icon={topbarIcon}
         title="DeskTodo"
         subtitle="随手记，慢慢做。"
-        showProseFontOption
-        actions={
-          <div
-            className="save-status lm-status-pill"
-            role="status"
-            data-state={saveState}
-            data-tone={saveTone}
+        brandExtra={
+          <button
+            type="button"
+            className={`lm-icon-btn topbar-sidebar-toggle${
+              localPrefs.sidebarCollapsed ? " is-active aurora-sheath-calm" : ""
+            }`}
+            aria-label={localPrefs.sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
+            aria-pressed={localPrefs.sidebarCollapsed}
+            title={
+              localPrefs.sidebarCollapsed
+                ? "展开 Note 夹侧栏 · Ctrl+\\"
+                : "收起侧栏进入专注阅读 · Ctrl+\\"
+            }
+            onClick={() =>
+              updateLocalPrefs({ sidebarCollapsed: !localPrefs.sidebarCollapsed })
+            }
           >
-            <i className="lm-status-dot" />
-            {saveState === "saved"
-              ? "已保存"
-              : saveState === "pending"
-                ? "5 秒后自动保存"
-                : saveState === "saving"
-                  ? "正在保存…"
-                  : "未能保存"}
-          </div>
+            <Icon name="sidebar" size={14.5} />
+          </button>
+        }
+        showTypographyOptions
+        appearanceExtras={appearanceExtras}
+        closeTitle={closeToTray ? "隐藏到系统托盘（已开启后台托管）" : "关闭"}
+        actions={
+          <>
+            {searchScope === "folder" && search.trim() && !searchPopoverOpen && (
+              <button
+                type="button"
+                className="topbar-filter-chip aurora-sheath-calm"
+                title="点击清除当前夹搜索过滤"
+                onClick={() => setSearch("")}
+              >
+                <span>{search}</span>
+                <i aria-hidden="true">×</i>
+              </button>
+            )}
+            <button
+              ref={searchTriggerRef}
+              type="button"
+              className={`lm-icon-btn topbar-search-trigger ${
+                searchPopoverOpen || (searchScope === "folder" && !!search.trim())
+                  ? "is-active aurora-sheath-calm"
+                  : ""
+              }`.trim()}
+              aria-label="搜索便签"
+              aria-expanded={searchPopoverOpen}
+              title={`搜索便签 · ${formatShortcutLabel(localPrefs.shortcuts.openSearch)}`}
+              onClick={toggleSearchPopover}
+            >
+              <Icon name="search" size={15} />
+            </button>
+            <FolderMenu
+              key={cluster.id}
+              name={cluster.name}
+              canDelete={workspace.clusters.length > 1}
+              onRename={() => {
+                setFolderName(cluster.name);
+                setFolderDialog("rename");
+              }}
+              onDelete={() => setDeletingFolderId(cluster.id)}
+            />
+            <div
+              className="save-status lm-status-pill"
+              role="status"
+              data-state={saveState}
+              data-tone={saveTone}
+            >
+              <i className="lm-status-dot" />
+              {saveState === "saved"
+                ? "已保存"
+                : saveState === "pending"
+                  ? "5 秒后自动保存"
+                  : saveState === "saving"
+                    ? "正在保存…"
+                    : "未能保存"}
+            </div>
+          </>
         }
       />
       <StageCrest active={saveState === "saving" || reloading} />
 
+      {searchPopoverOpen &&
+        createPortal(
+          <div
+            ref={searchPopRef}
+            style={{ top: searchPopPos.top, right: searchPopPos.right }}
+            className="topbar-search-popover glass-elev luminous-float-box"
+            role="dialog"
+            aria-label="搜索便签浮层"
+          >
+            <div className="search is-in-popover">
+              <Icon name="search" size={14} />
+              <input
+                ref={searchInputRef}
+                aria-label="搜索当前 note 夹"
+                placeholder={
+                  searchScope === "global"
+                    ? "全局搜索标题与全文…"
+                    : "搜索此夹（标题优先）…"
+                }
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setActiveHitIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (search) {
+                      setSearch("");
+                    } else {
+                      setSearchPopoverOpen(false);
+                    }
+                    return;
+                  }
+                  if (search.trim() && searchHits.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setActiveHitIdx((idx) => (idx + 1) % searchHits.length);
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setActiveHitIdx(
+                        (idx) => (idx + searchHits.length - 1) % searchHits.length,
+                      );
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      const hit = searchHits[activeHitIdx] ?? searchHits[0];
+                      if (hit) jumpToSearchHit(hit.clusterId, hit.note.id);
+                    }
+                  }
+                }}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="search-clear-btn"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setSearch("");
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              )}
+              <button
+                type="button"
+                className={`search-scope-btn ${searchScope === "global" ? "is-global aurora-sheath-calm" : ""}`}
+                aria-label={searchScope === "global" ? "切换为搜索此夹" : "切换为全局搜索"}
+                aria-pressed={searchScope === "global"}
+                title={
+                  searchScope === "global"
+                    ? "当前为跨夹全局搜索（点击切回仅搜索此夹）"
+                    : "当前为搜索此夹（点击切换全局搜索 · Ctrl+Shift+F）"
+                }
+                onClick={() => {
+                  const nextScope: SearchScope =
+                    searchScope === "folder" ? "global" : "folder";
+                  setSearchScope(nextScope);
+                  setActiveHitIdx(0);
+                  searchInputRef.current?.focus();
+                }}
+              >
+                {searchScope === "global" ? "全局" : "此夹"}
+              </button>
+            </div>
+
+            {search.trim() && (
+              <div
+                className="global-search-dropdown is-inline"
+                role="listbox"
+                aria-label={searchScope === "global" ? "全局搜索结果" : "当前夹搜索结果"}
+              >
+                <div className="global-search-head">
+                  <span>
+                    {searchScope === "global" ? "全局搜索 · 标题优先" : `${cluster.name} · 标题优先`}
+                  </span>
+                  <small className="tabular-nums">{searchHits.length} 条结果</small>
+                </div>
+                {searchHits.length === 0 ? (
+                  <div className="global-search-empty">没有找到匹配的便签</div>
+                ) : (
+                  <div className="global-search-list">
+                    {searchHits.slice(0, 24).map((hit, idx) => (
+                      <button
+                        key={hit.note.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeHitIdx}
+                        className={`global-search-item ${idx === activeHitIdx ? "is-active aurora-sheath-calm" : ""}`}
+                        onMouseEnter={() => setActiveHitIdx(idx)}
+                        onClick={() => jumpToSearchHit(hit.clusterId, hit.note.id)}
+                      >
+                        <div className="global-hit-top">
+                          <span className="global-hit-title">
+                            {hit.note.title || "未命名便签"}
+                          </span>
+                          {hit.titleMatched && (
+                            <em className="global-hit-badge">标题命中</em>
+                          )}
+                          <span
+                            className="global-hit-folder"
+                            style={{ "--folder-color": hit.clusterColor } as CSSProperties}
+                          >
+                            <i />
+                            {hit.clusterName}
+                          </span>
+                        </div>
+                        <p className="global-hit-snippet">{hit.snippet}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+
       <div className="app-body lm-awaken">
-        <aside className="sidebar chrome-sidebar">
+        <aside
+          className={
+            "sidebar chrome-sidebar" +
+            (localPrefs.sidebarCollapsed ? " is-collapsed" : "")
+          }
+          aria-hidden={localPrefs.sidebarCollapsed || undefined}
+        >
           <div className="sidebar-label">
             <span>NOTE 夹</span>
             <button
@@ -842,7 +1356,8 @@ export default function App() {
                 <button
                   data-drag-surface
                   className={
-                    "folder" + (c.id === clusterId ? " active aurora-sheath-calm" : "")
+                    "folder" +
+                    (c.id === clusterId ? " active aurora-sheath-calm" : " aurora-sheath-hover")
                   }
                   style={{ "--folder-color": c.color } as CSSProperties}
                   onClick={() => {
@@ -858,191 +1373,83 @@ export default function App() {
               )}
             />
           </nav>
-          <button className="storage-button" onClick={() => setStorageOpen(true)}>
+          <button className="storage-button aurora-sheath-hover" onClick={() => setStorageOpen(true)}>
             <Icon name="settings" size={15} />
             <span>
               数据目录
-              <small>{desktop ? "保存在此设备" : "浏览器预览"}</small>
+              <small>
+                {desktop
+                  ? closeToTray
+                    ? "本地保存 · 后台托管中"
+                    : "保存在此设备"
+                  : "浏览器预览"}
+              </small>
             </span>
           </button>
         </aside>
 
         <main className="workspace">
-          <div className="workspace-head">
-            <div className="breadcrumb">
-              <Icon name="folder" size={15} />
-              <span>{cluster.name}</span>
-            </div>
-
-            <div ref={searchBoxRef} className="search-wrap">
-              <div className="search luminous-float-box">
-                <Icon name="search" size={14} />
-                <input
-                  ref={searchInputRef}
-                  aria-label="搜索当前 note 夹"
-                  placeholder={
-                    searchScope === "global"
-                      ? "全局搜索标题与全文…"
-                      : "搜索此夹（标题优先）…"
-                  }
-                  value={search}
-                  onFocus={() => {
-                    if (searchScope === "global") setGlobalDropdownOpen(true);
-                  }}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setActiveHitIdx(0);
-                    if (searchScope === "global") setGlobalDropdownOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      if (search) {
-                        e.preventDefault();
-                        setSearch("");
-                      }
-                      setGlobalDropdownOpen(false);
-                      return;
-                    }
-                    if (searchScope === "global" && search.trim() && searchHits.length > 0) {
-                      if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        setActiveHitIdx((idx) => (idx + 1) % searchHits.length);
-                      } else if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        setActiveHitIdx(
-                          (idx) => (idx + searchHits.length - 1) % searchHits.length,
-                        );
-                      } else if (e.key === "Enter") {
-                        e.preventDefault();
-                        const hit = searchHits[activeHitIdx] ?? searchHits[0];
-                        if (hit) jumpToSearchHit(hit.clusterId, hit.note.id);
-                      }
-                    }
-                  }}
-                />
-                {search && (
-                  <button
-                    type="button"
-                    className="search-clear-btn"
-                    aria-label="清空搜索"
-                    onClick={() => {
-                      setSearch("");
-                      searchInputRef.current?.focus();
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`search-scope-btn ${searchScope === "global" ? "is-global aurora-sheath-calm" : ""}`}
-                  aria-label={searchScope === "global" ? "切换为搜索此夹" : "切换为全局搜索"}
-                  aria-pressed={searchScope === "global"}
-                  title={
-                    searchScope === "global"
-                      ? "当前为跨夹全局搜索（点击切回仅搜索此夹）"
-                      : "当前为搜索此夹（点击切换全局搜索 · Ctrl+Shift+F）"
-                  }
-                  onClick={() => {
-                    const nextScope: SearchScope =
-                      searchScope === "folder" ? "global" : "folder";
-                    setSearchScope(nextScope);
-                    setActiveHitIdx(0);
-                    setGlobalDropdownOpen(nextScope === "global");
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  {searchScope === "global" ? "全局" : "此夹"}
-                </button>
-              </div>
-
-              {searchScope === "global" && globalDropdownOpen && search.trim() && (
-                <div
-                  className="global-search-dropdown glass-elev luminous-float-box"
-                  role="listbox"
-                  aria-label="全局搜索结果"
-                >
-                  <div className="global-search-head">
-                    <span>全局搜索 · 标题优先</span>
-                    <small className="tabular-nums">{searchHits.length} 条结果</small>
-                  </div>
-                  {searchHits.length === 0 ? (
-                    <div className="global-search-empty">没有找到匹配的便签</div>
-                  ) : (
-                    <div className="global-search-list">
-                      {searchHits.slice(0, 24).map((hit, idx) => (
-                        <button
-                          key={hit.note.id}
-                          type="button"
-                          role="option"
-                          aria-selected={idx === activeHitIdx}
-                          className={`global-search-item ${idx === activeHitIdx ? "is-active aurora-sheath-calm" : ""}`}
-                          onMouseEnter={() => setActiveHitIdx(idx)}
-                          onClick={() => jumpToSearchHit(hit.clusterId, hit.note.id)}
-                        >
-                          <div className="global-hit-top">
-                            <span className="global-hit-title">
-                              {hit.note.title || "未命名便签"}
-                            </span>
-                            {hit.titleMatched && (
-                              <em className="global-hit-badge">标题命中</em>
-                            )}
-                            <span
-                              className="global-hit-folder"
-                              style={{ "--folder-color": hit.clusterColor } as CSSProperties}
-                            >
-                              <i />
-                              {hit.clusterName}
-                            </span>
-                          </div>
-                          <p className="global-hit-snippet">{hit.snippet}</p>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <FolderMenu
-              key={cluster.id}
-              name={cluster.name}
-              canDelete={workspace.clusters.length > 1}
-              onRename={() => {
-                setFolderName(cluster.name);
-                setFolderDialog("rename");
-              }}
-              onDelete={() => setDeletingFolderId(cluster.id)}
-            />
-          </div>
-
           <div className="tabs-row">
-            <nav className="note-tabs" aria-label="夹内便签切换">
-              {visibleNotes.length > 0 && (
-                <SortableList
-                  className="note-tabs-sortable"
-                  layout="horizontal"
-                  items={visibleNotes}
-                  disabled={searchScope === "folder" && !!search.trim()}
-                  label={(n) => n.title || "未命名便签"}
-                  onReorder={reorderNotes}
-                  render={(n) => (
-                    <button
-                      data-drag-surface
-                      className={n.id === noteId ? "selected aurora-sheath-calm" : ""}
-                      aria-current={n.id === noteId ? "page" : undefined}
-                      title={n.title}
-                      onClick={() => switchNote(n.id)}
-                    >
-                      {n.title || "未命名便签"}
-                    </button>
-                  )}
-                />
-              )}
-              {searchScope === "folder" && search && !visibleNotes.length && (
-                <span className="no-results">没有匹配的便签</span>
-              )}
-            </nav>
+            <HorizontalScrollStrip
+              activeKey={noteId}
+              itemCount={visibleNotes.length}
+              onOverflowChange={setTabsOverflowing}
+              className="note-tabs-strip"
+            >
+              <nav className="note-tabs" aria-label="夹内便签切换">
+                {visibleNotes.length > 0 && (
+                  <SortableList
+                    className="note-tabs-sortable"
+                    layout="horizontal"
+                    items={visibleNotes}
+                    disabled={searchScope === "folder" && !!search.trim()}
+                    label={(n) => n.title || "未命名便签"}
+                    onReorder={reorderNotes}
+                    render={(n) => (
+                      <button
+                        data-drag-surface
+                        className={n.id === noteId ? "selected aurora-sheath-calm" : ""}
+                        aria-current={n.id === noteId ? "page" : undefined}
+                        title={n.title}
+                        onClick={() => switchNote(n.id)}
+                      >
+                        {n.title || "未命名便签"}
+                      </button>
+                    )}
+                  />
+                )}
+                {searchScope === "folder" && search && !visibleNotes.length && (
+                  <span className="no-results">没有匹配的便签</span>
+                )}
+              </nav>
+            </HorizontalScrollStrip>
+
+            {(tabsOverflowing || visibleNotes.length > 6) && (
+              <button
+                ref={tabListTriggerRef}
+                type="button"
+                className={`icon-button tab-overflow-btn ${tabListOpen ? "active aurora-sheath-calm" : "aurora-sheath-hover"}`}
+                aria-label="展开全部便签列表"
+                aria-expanded={tabListOpen}
+                title="便签速览跳转（滚轮也可在标签栏丝滑水平滑动）"
+                onClick={() => {
+                  if (!tabListOpen && tabListTriggerRef.current) {
+                    const rect = tabListTriggerRef.current.getBoundingClientRect();
+                    setTabListPos({
+                      top: Math.round(rect.bottom + 6),
+                      right: Math.max(14, Math.round(window.innerWidth - rect.right)),
+                    });
+                  }
+                  setTabListOpen((v) => !v);
+                }}
+              >
+                <span className="tabular-nums">{visibleNotes.length}</span>
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 6l4 4 4-4" />
+                </svg>
+              </button>
+            )}
+
             <AuroraButton
               flowing={false}
               className="icon-button new-note"
@@ -1053,6 +1460,39 @@ export default function App() {
               <Icon name="plus" size={16} />
             </AuroraButton>
           </div>
+
+          {tabListOpen &&
+            createPortal(
+              <div
+                ref={tabListPopRef}
+                style={{ top: tabListPos.top, right: tabListPos.right }}
+                className="tab-overflow-popover glass-elev luminous-float-box"
+                role="menu"
+                aria-label="当前夹便签速览"
+              >
+                <div className="tab-overflow-head">
+                  <span>{cluster.name}</span>
+                  <small className="tabular-nums">{visibleNotes.length} 张便签</small>
+                </div>
+                <div className="tab-overflow-list">
+                  {visibleNotes.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      className={item.id === noteId ? "is-active aurora-sheath-calm" : ""}
+                      onClick={() => {
+                        switchNote(item.id);
+                        setTabListOpen(false);
+                      }}
+                    >
+                      <span>{item.title || "未命名便签"}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>,
+              document.body,
+            )}
 
           {saveError && (
             <div className="save-error" role="alert">
@@ -1185,6 +1625,20 @@ export default function App() {
                   {source ? "Markdown" : "即时编辑"}
                   <i />
                   {note.content.length} 字符
+                  {noteTodoSummary.total > 0 && (
+                    <>
+                      <i />
+                      <em
+                        className={`footer-todo-summary${
+                          noteTodoSummary.done === noteTodoSummary.total
+                            ? " is-all-done"
+                            : ""
+                        }`}
+                      >
+                        待办 {noteTodoSummary.done}/{noteTodoSummary.total}
+                      </em>
+                    </>
+                  )}
                 </span>
                 <span>
                   编辑于{" "}
@@ -1210,7 +1664,7 @@ export default function App() {
       </div>
 
       {storageOpen && (
-        <Modal title="数据目录" onClose={() => setStorageOpen(false)}>
+        <Modal title="数据目录与运行设置" onClose={() => setStorageOpen(false)}>
           <DirectoryForm
             current={dataDir}
             suggested={suggested}
@@ -1220,6 +1674,17 @@ export default function App() {
             onReload={() => reloadFiles()}
             canReload={saveState === "saved"}
           />
+          <div className="storage-tray-box">
+            <div>
+              <strong>关闭窗口时最小化到系统托盘（后台托管）</strong>
+              <small>开启后点击右上角关闭按钮将隐藏到系统托盘，单击托盘图标即可瞬时唤出。</small>
+            </div>
+            <LuminousSwitch
+              label="数据目录弹窗后台托管开关"
+              checked={closeToTray}
+              onChange={(enabled) => void handleToggleCloseToTray(enabled)}
+            />
+          </div>
         </Modal>
       )}
 

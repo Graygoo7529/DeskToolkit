@@ -5,7 +5,7 @@ import '@desktoolkit/ui/styles/luminous.css'
 import App from './App'
 import './styles.css'
 
-initLuminousTheme('jade')
+initLuminousTheme('indigo')
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

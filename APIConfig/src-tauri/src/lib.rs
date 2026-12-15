@@ -8,9 +8,10 @@ mod inspection;
 mod network;
 mod quota;
 
-use data::{ClaudeHome, ClaudeProvider, Home, Provider};
-use serde::Serialize;
+use data::{ClaudeHome, ClaudeProvider, Home, Provider, VaultRecord};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
 #[derive(Serialize)]
@@ -627,6 +628,159 @@ fn reorder_items(
     assemble(&app)
 }
 
+#[derive(Serialize)]
+struct VaultRecordView {
+    id: String,
+    name: String,
+    url: String,
+    key_masked: String,
+    has_key: bool,
+    env_key: String,
+    scenario: String,
+    notes: String,
+    color: String,
+    updated_at: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultRecordInput {
+    id: Option<String>,
+    name: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    keep_existing_key: bool,
+    #[serde(default)]
+    env_key: String,
+    #[serde(default)]
+    scenario: String,
+    #[serde(default)]
+    notes: String,
+}
+
+fn vault_views(records: &[VaultRecord]) -> Vec<VaultRecordView> {
+    records
+        .iter()
+        .map(|r| VaultRecordView {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            url: r.url.clone(),
+            key_masked: if r.key.is_empty() {
+                "未填写".into()
+            } else {
+                codex::mask_key(&r.key)
+            },
+            has_key: !r.key.is_empty(),
+            env_key: r.env_key.clone(),
+            scenario: r.scenario.clone(),
+            notes: r.notes.clone(),
+            color: r.color.clone(),
+            updated_at: r.updated_at,
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn get_vault_records(app: AppHandle) -> Result<Vec<VaultRecordView>, String> {
+    let _guard = data::lock()?;
+    Ok(vault_views(&data::load_vault_records(&app)?))
+}
+
+#[tauri::command]
+fn get_vault_record_key(app: AppHandle, id: String) -> Result<String, String> {
+    let _guard = data::lock()?;
+    let records = data::load_vault_records(&app)?;
+    let found = records
+        .iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| "密钥记录不存在".to_string())?;
+    Ok(found.key.clone())
+}
+
+#[tauri::command]
+fn save_vault_record(
+    app: AppHandle,
+    input: VaultRecordInput,
+) -> Result<Vec<VaultRecordView>, String> {
+    let _guard = data::lock()?;
+    let name = input.name.trim().to_string();
+    if name.is_empty() {
+        return Err("记录名称不能为空".into());
+    }
+    let url = input.url.trim().to_string();
+    let env_key = input.env_key.trim().to_string();
+    let scenario = input.scenario.trim().to_string();
+    let notes = input.notes.trim().to_string();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut records = data::load_vault_records(&app)?;
+    if let Some(target_id) = input.id.as_deref().filter(|s| !s.is_empty()) {
+        let existing = records
+            .iter_mut()
+            .find(|r| r.id == target_id)
+            .ok_or_else(|| "原密钥记录不存在".to_string())?;
+        existing.name = name;
+        existing.url = url;
+        if !input.keep_existing_key {
+            existing.key = input.key;
+        }
+        existing.env_key = env_key;
+        existing.scenario = scenario;
+        existing.notes = notes;
+        existing.updated_at = now;
+    } else {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let color = data::next_vault_color(records.len());
+        records.push(VaultRecord {
+            id: format!("vault-{stamp:x}"),
+            name,
+            url,
+            key: input.key,
+            env_key,
+            scenario,
+            notes,
+            color,
+            updated_at: now,
+        });
+    }
+    data::save_vault_records(&app, &records)?;
+    Ok(vault_views(&data::load_vault_records(&app)?))
+}
+
+#[tauri::command]
+fn delete_vault_record(app: AppHandle, id: String) -> Result<Vec<VaultRecordView>, String> {
+    let _guard = data::lock()?;
+    let mut records = data::load_vault_records(&app)?;
+    let before = records.len();
+    records.retain(|r| r.id != id);
+    if records.len() == before {
+        return Err("密钥记录不存在".into());
+    }
+    data::save_vault_records(&app, &records)?;
+    Ok(vault_views(&records))
+}
+
+#[tauri::command]
+fn reorder_vault_records(
+    app: AppHandle,
+    ids: Vec<String>,
+) -> Result<Vec<VaultRecordView>, String> {
+    let _guard = data::lock()?;
+    let records = data::load_vault_records(&app)?;
+    let ordered = reorder(&records, &ids, |r| &r.id)?;
+    data::save_vault_records(&app, &ordered)?;
+    Ok(vault_views(&ordered))
+}
+
 #[cfg(test)]
 mod list_tests {
     use super::*;
@@ -686,6 +840,11 @@ pub fn run() {
             api_manager::reorder_api_accounts,
             api_manager::probe_api_account,
             api_manager::check_api_model,
+            get_vault_records,
+            get_vault_record_key,
+            save_vault_record,
+            delete_vault_record,
+            reorder_vault_records,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

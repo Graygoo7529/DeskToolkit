@@ -2,7 +2,11 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { CACHE_KEY, LEGACY_KEY, parseWorkspace, type Workspace } from "./model";
 
 export const desktop = isTauri();
-export interface StorageState { dataDir: string | null; suggestedDir: string }
+export interface StorageState {
+  dataDir: string | null;
+  suggestedDir: string;
+  closeToTray?: boolean;
+}
 export interface Loaded { dataDir: string; workspace: Workspace }
 export interface ViewState { clusterId: string; noteId: string; scrollTop: number; source: boolean }
 export type LaunchKind = "folder" | "app" | "file" | "web" | "command";
@@ -18,11 +22,31 @@ export interface LaunchItemPayload {
 }
 
 const VIEW_STATE_KEY = "desktodo-view-v1";
+const BROWSER_TRAY_KEY = "desktodo.closeToTray.v1";
 const BROWSER_PATH = "浏览器本地存储";
 
 export async function getStorageState(): Promise<StorageState> {
   if (desktop) return invoke("get_state");
-  return { dataDir: localStorage.getItem("desktodo-browser-ready") ? BROWSER_PATH : null, suggestedDir: BROWSER_PATH };
+  return {
+    dataDir: localStorage.getItem("desktodo-browser-ready") ? BROWSER_PATH : null,
+    suggestedDir: BROWSER_PATH,
+    closeToTray: localStorage.getItem(BROWSER_TRAY_KEY) === "true",
+  };
+}
+export async function setCloseToTrayPref(enabled: boolean): Promise<boolean> {
+  if (desktop) return invoke("set_close_to_tray", { enabled });
+  try {
+    localStorage.setItem(BROWSER_TRAY_KEY, enabled ? "true" : "false");
+  } catch {
+    /* ignore */
+  }
+  return enabled;
+}
+export async function hideMainWindowToTray(): Promise<void> {
+  if (desktop) await invoke("hide_to_tray");
+}
+export async function exitDesktopApp(): Promise<void> {
+  if (desktop) await invoke("exit_app");
 }
 export function legacyWorkspace(): Workspace | null {
   // Keep both old keys intact after migration.
@@ -105,13 +129,13 @@ export async function launchResource(item: LaunchItemPayload): Promise<void> {
   }
 }
 export async function openExternalLink(url: string): Promise<void> {
-  if (!/^(https?:|mailto:)/i.test(url)) return;
+  const clean = url.trim();
+  if (!/^(https?:|mailto:)/i.test(clean)) return;
   if (desktop) {
-    const { openUrl } = await import("@tauri-apps/plugin-opener");
-    await openUrl(url);
+    await invoke("open_external_url", { url: clean });
   } else {
-    (window as unknown as { __lastOpenedUrl?: string }).__lastOpenedUrl = url;
-    window.open(url, "_blank", "noopener,noreferrer");
+    (window as unknown as { __lastOpenedUrl?: string }).__lastOpenedUrl = clean;
+    window.open(clean, "_blank", "noopener,noreferrer");
   }
 }
 export async function openDirectory() {

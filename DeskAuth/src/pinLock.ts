@@ -178,6 +178,17 @@ export async function setupPin(pin: string, idleMinutes: number): Promise<PinLoc
   return markPinSessionUnlocked(next, now)
 }
 
+export async function isPinQuickMatch(
+  config: PinLockConfig,
+  candidate: string,
+  now = Date.now(),
+): Promise<boolean> {
+  if (!config.enabled || !config.pinHash || config.lockedUntil > now) return false
+  if (candidate.length < 4) return false
+  const candidateHash = await hashPin(candidate, config.salt)
+  return candidateHash === config.pinHash
+}
+
 export async function verifyPinAttempt(
   config: PinLockConfig,
   candidate: string,

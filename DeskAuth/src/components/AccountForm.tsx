@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import { purposes, type Account, type AccountInput, type AppState, type Contact, type ContactKind } from '../types'
+import AutocompleteInput from './AutocompleteInput'
 import Icon from './Icon'
 import Modal from './Modal'
 
@@ -39,8 +40,7 @@ export default function AccountForm({ account, groups, platforms, onClose, onSav
   return <Modal title={account ? '编辑账户' : '添加账户'} onClose={onClose} busy={busy} wide>
     <form onSubmit={submit} autoComplete="off"><fieldset disabled={busy}>
       {!account && <div className="presets">{presets.map(p => <button type="button" key={p.name} className={form.platform === p.name ? 'selected' : ''} onClick={() => setForm(prev => ({ ...prev, platform: p.name, website: prev.website || p.url }))}>{p.name}</button>)}</div>}
-      <div className="field-grid"><label className="field"><span>平台 <small>必填</small></span><input data-autofocus required maxLength={120} list="platform-suggestions" value={form.platform} onChange={e => set('platform', e.target.value)} placeholder="例如 GitHub" /></label><label className="field"><span>账户别名</span><input maxLength={120} value={form.alias} onChange={e => set('alias', e.target.value)} placeholder="例如 个人 / 工作账户" /></label></div>
-      <datalist id="platform-suggestions">{[...new Set([...platforms, ...presets.map(p => p.name)])].map(p => <option key={p} value={p} />)}</datalist>
+      <div className="field-grid"><label className="field"><span>平台 <small>必填</small></span><AutocompleteInput dataAutofocus required maxLength={120} options={[...new Set([...platforms, ...presets.map(p => p.name)])]} value={form.platform} onChange={val => set('platform', val)} onSelectOption={val => { const hit = presets.find(p => p.name.toLowerCase() === val.toLowerCase()); if (hit && !form.website) set('website', hit.url) }} placeholder="例如 GitHub" /></label><label className="field"><span>账户别名</span><input maxLength={120} value={form.alias} onChange={e => set('alias', e.target.value)} placeholder="例如 个人 / 工作账户" /></label></div>
       <label className="field"><span>平台主页</span><input type="url" maxLength={2048} value={form.website} onChange={e => set('website', e.target.value)} placeholder="https://example.com" /></label>
       <label className="field"><span>用户名 <small>必填，可填写登录手机号或邮箱</small></span><input required maxLength={320} value={form.username} spellCheck={false} onChange={e => set('username', e.target.value)} placeholder="平台用户名 / 登录标识" /></label>
       <div className="field"><span>密码{!account && <small>可稍后填写</small>}</span>
@@ -50,7 +50,7 @@ export default function AccountForm({ account, groups, platforms, onClose, onSav
       </div>
       <ContactEditor kind="phones" items={form.phones} onChange={value => set('phones', value)} />
       <ContactEditor kind="emails" items={form.emails} onChange={value => set('emails', value)} />
-      <div className="field-grid"><label className="field"><span>分组</span><input list="group-suggestions" maxLength={60} value={form.group} onChange={e => set('group', e.target.value)} placeholder="个人 / 工作 / 开发" /><datalist id="group-suggestions">{groups.map(g => <option key={g} value={g} />)}</datalist></label><label className="field"><span>标签 <small>用逗号分隔</small></span><input value={tagText} onChange={e => setTagText(e.target.value)} placeholder="常用，工作" /></label></div>
+      <div className="field-grid"><label className="field"><span>分组</span><AutocompleteInput maxLength={60} options={groups} value={form.group} onChange={val => set('group', val)} placeholder="个人 / 工作 / 开发" /></label><label className="field"><span>标签 <small>用逗号分隔</small></span><input value={tagText} onChange={e => setTagText(e.target.value)} placeholder="常用，工作" /></label></div>
       <label className="field"><span>备注</span><textarea rows={3} maxLength={10000} value={form.notes} onChange={e => set('notes', e.target.value)} placeholder="其他账户信息、使用说明…" /></label>
       <div className="field"><span>标识颜色</span><div className="colors">{palette.map(c => <button type="button" key={c} aria-label={`颜色 ${c}`} aria-pressed={form.color === c} className={form.color === c ? 'selected' : ''} style={{ background: c }} onClick={() => set('color', c)}>{form.color === c && <Icon name="check" size={12} />}</button>)}</div></div>
       {error && <p className="form-error" role="alert">{error}</p>}

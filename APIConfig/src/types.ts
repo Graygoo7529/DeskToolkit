@@ -108,3 +108,27 @@ export interface ApiProbeResult {
   model_sets: { protocol: ApiProtocol; result: ProbeResult }[]
   quota: ProbeResult | null
 }
+
+export interface VaultRecord {
+  id: string
+  name: string
+  url: string
+  key_masked: string
+  has_key: boolean
+  env_key?: string
+  scenario: string
+  notes: string
+  color: string
+  updated_at: number
+}
+
+export interface VaultRecordInput {
+  id: string | null
+  name: string
+  url: string
+  key: string
+  keepExistingKey: boolean
+  envKey?: string
+  scenario: string
+  notes: string
+}

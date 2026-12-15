@@ -1,7 +1,7 @@
 # DeskToolkit 全面视觉重塑、交互打磨与模块演进执行计划
 
-> 状态：已完成全部实施、构建、单测、E2E 测试与渲染截图巡检打磨（2026-12）
-> 范围：跨应用共享视觉与交互组件库（`ui/` · `@desktoolkit/ui`）、`DeskTodo`（含 `/launch` 轻量启动块集成）、`DeskAPI`（原 `APIConfig`）、`DeskAuth`（保留 `DeskFinger` 与 `2FAuth` 既有子项目不动）。
+> 状态：第一轮与第二轮全部设计、实施、构建、单测（84/84）、E2E 测试（57/57）、渲染截图巡检及 `release/*.exe` 产物打包均已完成并核对一致（2026-12）
+> 范围：跨应用共享视觉与交互组件库（`ui/` · `@desktoolkit/ui`）、`DeskTodo`（含 `/launch` 启动块、星云启动动画、快捷键配置与可配置后台托盘托管）、`DeskAPI`（原 `APIConfig`）、`DeskAuth`（保留 `DeskFinger` 与 `2FAuth` 既有子项目不动）。
 
 ---
 
@@ -188,3 +188,227 @@
 1. **输入法组合与光标选区稳定性**：通过 `<ImeSafeTextarea>` 本地缓冲 + `composingRef` 门控隔离 ProseMirror 同步事务，同时移除了会在同一 `16ms` 动画帧覆盖方向键或输入法成对括号回退光标的延迟 `requestAnimationFrame(setSelectionRange)`，配合 TipTap 原生 `NodeView.ignoreMutation` 与自定义 `stopEvent` 事件屏障，确保块内中文连续拼音与成对括号输入顺滑无闪烁。
 2. **自然拖拽与外部文件拖放共存**：`<PointerSortable>` 在 `onDragStart` 中取消原生系统位图幽灵拖拽（避免与 Tauri `dragDropEnabled: true` 外部文件拖入事件冲突），改用 Pointer Events 驱动静态槽位 `12%` 边缘迟滞命中与兄弟节点实时 `translate3d` 让位动画，兼容鼠标拖拽与 `Alt + 方向键` 无障碍排序。
 3. **非侵入式本地数据契约**：`DeskTodo` 的 `/launch`、折叠态与 `$$` 公式完全序列化为人类可读的标准 Markdown 围栏；`DeskAPI` 的 `proxy_mode` 采用 `#[serde(default)]` 无损读取旧 TOML；`DeskAuth` 的最近使用记录与前端 PIN 锁严格保存在前端隔离存储，零污染 `accounts/*.json`；`DeskFinger` 与 `2FAuth` 既有子项目按约定保持原样未改动。
+
+
+---
+
+## 八、第二轮精细化空间呼吸、深空星幕、流光色系与交互增强执行计划（Round 2）
+
+### 8.1 共享底座升级（`ui/` · `@desktoolkit/ui`）
+
+1. **一体化无边框顶栏加高（`40px → 46px`）与扩展插槽**：
+   - 将 `ui/src/styles/luminous.css` 中 `--lm-topbar-h` 升级为 **`46px`**（水平内边距 `12px → 16px`）；
+   - 顶栏内部图标按钮、分段胶囊高度升至 `30px–32px`，品牌徽标升至 `24px`，右上角最小化/最大化/关闭按钮热区升至 `34px × 30px`；
+   - `TopBar` 新增 `showTypographyOptions?: boolean`（开启完整排版参数面板）、`appearanceExtras?: ReactNode`（允许宿主应用在外观与偏好浮层注入如「快捷键配置」、「启动动画开关」、「关闭后后台托管开关」等轻量扩展项）及 `closeTitle?: string`（后台托管开启时动态提示“隐藏到系统托盘”）。
+2. **深空星辰画布 2.0 与全局微晶滚动条**：
+   - 提升 `.luminous-stage` 与 `.chrome-sidebar` / `.chrome-header` 的底层星点清晰度层次（底星半径提升至 `0.72px–1.05px`、不透明度提升至 `0.34–0.52`，配合 4 层互质星芒、十字四角星辉 `4-point star glint` 与顶底双角低饱和靛青星云晕染），使 `subtle` 微动模式下在常规桌面显示器上即可清晰感知深邃星幕；
+   - 统一设计 `5px` 悬浮微晶胶囊滚动条：常态极淡（`rgba(255, 255, 255, 0.07)`），容器悬停浮现微晶光泽（`0.18`），拖拽激活透出淡靛紫光晕。
+3. **跨应用水平滑轨组件 `<HorizontalScrollStrip />`**：
+   - 彻底隐藏原生横向滚动条（`scrollbar-width: none`），拦截垂直滚轮（`wheel` 事件 `deltaY`）并经 `requestAnimationFrame` 阻尼插值映射为**丝滑水平惯性滚动动效**；
+   - 基于 `ResizeObserver` 与 `scroll` 实时检测左右溢出，动态施加左右边缘 `mask-image` 渐隐羽化遮罩，并在容器外侧浮现流光滑行箭头 **`‹` / `›`**（点击平滑滑行可视宽度的 `62%`）；支持激活子项变化时自动平滑滚入可视区。
+4. **精细排版偏好令牌（`prefs.ts`）**：
+   - `LuminousPrefs` 扩展并持久化：
+     - `proseSize`: `13 | 14 | 15 | 16 | 17`（默认 `15` px，绑定 `--lm-prose-size`）
+     - `proseLeading`: `"compact" | "comfort" | "airy"`（映射 `1.56 | 1.76 | 1.94`，默认 `"comfort"`，绑定 `--lm-prose-leading`）
+     - `codeSize`: `12 | 13 | 14 | 15`（默认 `13` px，绑定 `--lm-code-size`）
+     - `canvasMode`: `"starveil" | "sheet"`（默认 `"starveil"` 星幕无界，可选 `"sheet"` 微晶纸页，同步至 `<html data-canvas-mode="...">`）。
+
+### 8.2 `DeskTodo` 空间重构、星幕无界画布、快捷键配置、星云启动动画与后台托盘托管
+
+1. **`/launch` 启动台单行空态提示**：
+   - 将 `LaunchBlock.tsx` 空态说明浓缩为紧凑单行提示：`⚡ 拖入文件夹、应用、文档或点击上方「＋ 添加」，亦支持网页与终端命令一键启动`。
+2. **移除二级夹名行（`.workspace-head`），操作全面上移至 `46px` 顶栏**：
+   - 删除 `.workspace-head`，释放纵向空间；
+   - **顶栏中部/左中槽**：呈现当前 Note 夹色点胶囊与 `<FolderMenu />`（`⋯` 触发按钮保持 `aria-label="便签夹选项"`；下拉菜单通过 `createPortal(..., document.body)` 渲染，避免被 `.chrome-header` 的 `overflow: hidden` 裁切）；
+   - **顶栏右侧工具槽**：提供紧凑的 **`🔍` 搜索图标按钮**（`aria-label="搜索便签"`，当存在激活过滤词时高亮提示），点击或按搜索快捷键向下弹出 Portal `.luminous-float-box` **悬浮搜索舱**（保留 `aria-label="搜索当前 note 夹"` 输入框、`[此夹 | 全局]` 切换胶囊及标题优先实时结果列表，`Escape` 或点击外部收起）。
+3. **便签标签栏水平滚动组件与溢出速览**：
+   - 将 `<nav class="note-tabs">` 置入 `<HorizontalScrollStrip />` 中，滚轮即可带缓动动效平滑左右巡航便签；
+   - 左右滑行箭头 `‹` / `›` 与溢出便签速览菜单按钮（`▾ N`，当便签发生横向溢出时自动显现，点击弹出当前夹全部便签列表一键直达）置于 `<nav class="note-tabs">` 外部同级槽位，既保证交互优雅又 100% 兼容 `.note-tabs button` 语义选择器。
+4. **「星幕无界」阅读画布与无框悬浮笔记头**：
+   - 默认 `data-canvas-mode="starveil"`：取消铺满右侧的厚重 `.note-sheet` 暗盒遮挡，采用借鉴 TinySoul 的**中央水平羽化黑曜阅读轻纱**（两侧 `0% → 16%` 渐隐全透明直露深空星辰，中央 `840px` 阅读列柔黑托底保证极高文字对比度），配合融合式无框悬浮笔记工具头，让深空星辰从顶栏贯通至正文左右留白；
+   - 正文与代码块接入 `--lm-prose-size`、`--lm-prose-leading`、`--lm-code-size` 动态排版变量。
+5. **习惯快捷键支持与缩略快捷键配置面板**：
+   - 默认内置用户习惯快捷键：
+     - **向前切换便签**：`Shift+Escape`
+     - **向后切换便签**：`Ctrl+Tab`
+     - **唤出顶栏搜索**：`Ctrl+K`
+   - 新增轻量快捷键模块 `shortcuts.ts`（持久化于 `localStorage` `desktodo.shortcuts.v1`）：在顶栏偏好浮层内提供**缩略快捷键录制行**（点击键帽进入「按键录制…」，按下任意组合键即刻绑定，附一键恢复默认按钮）。
+6. **深空星云轻量启动动画（`<NebulaLaunchSplash />`）**：
+   - 冷启动时呈现约 `880ms` 的 GPU 合成星云绽放动画：双轨极光星环旋转聚拢、四角星芒点亮品牌晶徽与流光字标；
+   - 一旦首屏数据读取完成（`starting === false`），遮罩立即置为 `pointer-events: none`（绝不阻塞用户即时点击或自动化测试交互）并以微放大星雾消散过渡融入主舞台深空星辰；可在顶栏偏好中开关启动动画。
+7. **可配置关闭后后台系统托盘托管（`配置后支持后台托管`）**：
+   - `DeskTodo/src-tauri/Cargo.toml` 启用 `tauri = { version = "2", features = ["tray-icon"] }`（复用 `Cargo.lock` 既有离线依赖）；
+   - `DeskTodo/src-tauri/src/lib.rs` 扩展 `Config` 增加 `#[serde(default)] close_to_tray: bool`（默认 `false`，完全向后兼容既有 `desktodo-config.json`），新增 `set_close_to_tray`、`hide_to_tray`、`exit_app` 命令与动态系统托盘 `TrayIconBuilder`（左键单击唤出并聚焦主窗口，右键菜单提供「显示 DeskTodo」与「退出 DeskTodo」）；
+   - 当用户开启「关闭按钮最小化到系统托盘（后台托管）」后：点击顶栏 `×` 或按 `Alt+F4` 时自动保存视图与未落盘编辑并隐藏至系统托盘，不销毁进程；从托盘右键点击「退出 DeskTodo」时安全落盘并彻底退出进程。
+
+### 8.3 `DeskAuth` 正统流光统一、纯净解锁舱、深空透光与炫酷右侧密码舱 HUD
+
+1. **纯净 PIN 解锁界面**：移除 `PinLockScreen.tsx` 中 `"支持键盘数字键直接输入 · 本地前端保护"` 提示文案，将解锁徽标与圆点槽统一切换为正统靛紫天青流光风格。
+2. **全面切换正统 Indigo-Violet-Sky 流光描边体系**：
+   - `DeskAuth/src/main.tsx` 由 `initLuminousTheme('jade')` 切换为正统 `initLuminousTheme('indigo')`；
+   - 将侧栏微光、主操作按钮、激活态分段胶囊与悬停描边全面收敛至 `#818cf8 → #a78bfa → #38bdf8` 正统流光描边（仅在“已复制”瞬态确认与安全校时正常点上保留语义翠绿）。
+3. **深空星辰透出增强与右侧「炫酷密码舱 HUD」重塑**：
+   - 左右主面板调整为轻透烟晶（`rgba(9, 11, 16, 0.50)` + 轻度背景模糊与 `1px` 镜面高光边），让深空星辰在画布背景与面板微透间清晰可见；
+   - **星云身份头栏（Hero Identity Header）**：融合账户专属色 `--account-color` 与靛紫极光的角落星云辉光 + 顶脊流光切线 + 立体刻面徽章；
+   - **分格发光 2FA 动态令牌舱（`TotpCard.tsx`）**：将 6/8 位动态验证码渲染为**独立发光微晶数字格（Segmented Lumen Digits）**（DOM 文本仍严格保持 `'123 456'` / `'0065 4321'` 空格分组契约），配双轨渐变发光倒计时圆环（末 5 秒琥珀绯红脉冲预警）与悬停流光描边；
+   - **密码明文光谱着色（`AccountDetail.tsx`）**：揭示密码时按字符类别着色（字母清亮银白、数字天青 `#7dd3fc`、符号淡紫 `#c4b5fd`），既具科技美感又便于分辨 `0/O`、`1/l/I`（DOM 连续文本保持不变）。
+
+### 8.4 `DeskAPI` 流光色彩协调、轻透星幕布局与探测仪表盘精修
+
+1. **正统流光色系统一**：
+   - 取消 Provider 卡片整圈高饱和红/绿/黄边框染色，改为统一的微晶细边 + `.aurora-sheath-hover` 正统流光悬停描边，连通健康度统一交由发光微点（`health-dot`）与低饱和语义微签承载；
+   - 顶栏 `[Codex | Claude | API Probe]` 场景胶囊与全局代理开关统一对齐 Indigo-Violet-Sky 流光微晶视觉。
+2. **轻透星幕布局与仪表盘质感提升**：
+   - 降低 `.provider-pane`、`.target-pane`、`.api-accounts`、`.api-detail` 的遮光不透明度与过度模糊，提升深空星辰与四角星芒的画布透出度；
+   - 优化待应用引导舱（`.apply-context`）、订阅额度圆环（增加细腻径向辉光与镜面内环）以及可用模型双列探测网格的间距与复制流光反馈。
+
+### 8.5 第二轮实施核对清单（Round 2 Verification Checklist）
+
+- [x] `ui/`：`46px` 顶栏、深空星辰 2.0、微晶滚动条、`<HorizontalScrollStrip />`（隐藏原生横向滚动条、滚轮阻尼水平滑行、左右边缘渐隐与流光箭头）及精细排版偏好令牌（`proseSize`、`proseLeading`、`codeSize`、`canvasMode`）全部落地并通过三应用严格 TypeScript 编译；
+- [x] `DeskTodo`：单行 `/launch` 空态提示、彻底移除 `.workspace-head`（当前夹胶囊 + Portal 级 `FolderMenu` 与点击/快捷键展开的 `.luminous-float-box` 悬浮搜索舱全面上移至 `46px` 顶栏）、标签水平滚轮动效滑轨与溢出便签速览菜单、星幕无界阅读画布（两侧直露深空星辰 + 中央水平羽化黑曜阅读轻纱 + 融合无框笔记头，可选切换微晶纸页）、字号/行距/代码字号实时配置、`Shift+Escape`（向前）/`Ctrl+Tab`（向后）/`Ctrl+K`（搜索）快捷键与点击键帽录制面板、非阻塞 `<NebulaSplash />` 深空星云轻量启动动画、以及基于 Tauri v2 `tray-icon` 的可配置关闭后后台系统托盘托管全部落地——通过 `pnpm build`、`cargo test --locked`（**18 / 18**）与 Playwright 全量 E2E（**15 / 15**）；
+- [x] `DeskAuth`：去掉 PIN 解锁界面前端保护说明、全面由 `jade` 绿光切换为正统 Indigo-Violet-Sky 流光描边体系、轻透烟晶面板提升深空星辰透出度、右侧升级为星云身份头栏 + 分格发光 2FA 动态令牌舱（Segmented Lumen Digits + 渐变倒计时圆环）+ 密码明文光谱字符着色（字母/数字/符号区分色，严守 DOM 连续文本契约）——通过 `pnpm build`、`cargo test --locked`（**21 / 21**）与 Playwright 全量 E2E（**18 / 18**）；
+- [x] `DeskAPI`：色彩架构全面对齐正统 Indigo-Violet-Sky 流光（取消整圈高饱和红绿黄卡片边框，改由发光微点与低饱和微签承载）、轻透烟晶双栏布局大幅增强深空星辰画布透出率、升级 `46px` 顶栏胶囊与探测仪表盘质感——通过 `pnpm build`、`cargo test --locked`（**45 / 45**）与 Playwright 全量 E2E（**24 / 24**）；
+- [x] 渲染截图巡检三应用第二轮界面效果（并据此精修了顶栏夹选项图标对比度与仅在「此夹」过滤态展示顶栏筛选胶囊的交互细节），重新编译 `DeskTodo.exe`、`DeskAPI.exe`、`DeskAuth.exe` 并更新至 `D:\project\DeskToolkit\release\`。
+
+---
+
+## 9. 第三轮细节打磨与能力扩展（Round 3 Detail Refinements & Vault Expansion）
+
+围绕用户第三轮反馈，对跨应用共享顶栏热区与弹窗合成稳定性，以及 `DeskTodo`、`DeskAuth`、`DeskAPI` 的视觉细节与实用能力进行精细收口：
+
+### 9.1 跨应用共享 UI 底座（`ui/`）
+
+1. **`52px` 一体化顶栏与宽幅窗口控制热区**：
+   - 将 `--lm-topbar-h` 由 `46px` 进一步提升至 **`52px`**，顶栏右侧内边距收窄至 `5px`、工具图标升至 `34×34px`；
+   - 右上角最小化 / 最大化 / 关闭按钮（`.lm-win-btn`）点击热区显著扩大至 **`46px × 42px`**，消除边缘点击盲区；同步将顶栏外观设置浮层锚点调整至 `top: 58px`。
+2. **彻底消除弹窗输入框打字时外框边缘闪烁**：
+   - 根因定位：`.modal` / `.drawer` 同时叠加 `overflow: auto`、`backdrop-filter: blur(...)` 与 `.luminous-float-box:focus-within::before`（`inset: -1px` + `mask-composite: exclude` 伪元素蒙版），导致在 Chromium / WebView2 下每次按键输入都会触发外层蒙版边框重合成闪烁（见于 `DeskTodo`「新建 note 夹」与 `DeskAPI`「添加目标」）；
+   - 修复方案：在 `ui/src/styles/luminous.css` 中对 `.modal.luminous-float-box` 与 `.drawer.luminous-float-box` 关闭 `:focus-within` 下的 `inset: -1px` `mask-composite` 动态伪元素及边框过渡，改用静态高透微晶细边 + 顶脊内嵌流光高光切线（`::after`），保留聚焦质感的同时彻底消除打字闪烁。
+
+### 9.2 `DeskTodo` 启动呼吸感、检索默认全局、单行斜杠注释与流光待办纸
+
+1. **启动动画最小时长与智能早退**：
+   - `<NebulaSplash />` 绽放最小时长由 `460ms` 提升至 **`1080ms`**（配 `480ms` 星雾消散，提供约 `1.56s` 从容的深空视觉间隙）；
+   - 同时支持首屏就绪后的**首次点击或按键即刻触发平滑消散**，兼顾静赏呼吸感与零等待速记。
+2. **侧栏悬浮轻量描边与极简顶栏布局**：
+   - 左侧 Note 夹列表项（`.folder`）与底部数据目录按钮（`.storage-button`）接入 `.aurora-sheath-hover` 与淡靛紫悬停描边（`rgba(165, 180, 252, 0.20)`）；
+   - 移除顶栏中央重复展示的当前夹名胶囊，将 `⋯`（`<FolderMenu />`）移至顶栏右侧工具区并增强 `more` 三点图标笔触清晰度，悬浮下拉菜单改为右对齐 Portal 锚定。
+3. **检索默认全局 + `/` 斜杠菜单启动台单行注释 + 流光待办质感**：
+   - 顶栏搜索默认作用域改为 **全局（`global`）**，开箱即可跨夹按标题优先检索；
+   - 按 `/` 唤出的插入菜单宽度优化至 `308px` 且描述行强制单行不折行，启动台说明精炼为单行 `"文件夹、应用、文档、网页与命令一键启动"`；
+   - 待办纸（`.todo-paper`）与 GFM 任务列表彻底告别刺眼翠绿：进度条（`.paper-progress i`）、题头徽记及复选框（`.paper-row input[type="checkbox"]`）全面换装与流光描边按钮同源的 **Indigo-Violet-Sky 渐变微晶质感、镜面内高光与银白勾选符**。
+
+### 9.3 `DeskAuth` 冷静配色隔离、流光 `Tab` 自动补齐与聚焦登录/2FA 的紧凑布局
+
+1. **去除右侧顶光、限定平台专属色仅作用于头像**：
+   - 移除右侧详情舱顶部的刺眼径向亮光（`.detail-pane::before`）；
+   - `--account-color` 严格保留在左右两侧的平台头像徽标（`.avatar` / `.avatar.large`）以维持平台辨识度，左侧激活行与右侧详情头栏不再叠加头像背景染色，统一采用纯净 Indigo-Violet 微晶边框。
+2. **统一流光描边自动补齐浮层（`<AutocompleteInput />`）与检索快捷键**：
+   - 新增通用 Portal `.luminous-float-box` 自动补齐组件 `AutocompleteInput.tsx`，全面替换原有的原生浏览器 `<datalist>`（侧栏「检索平台」、表单「平台」与「分组」）；支持 **`Tab` 键直接采纳高亮建议**、`↑`/`↓` 切换、`Escape` 收起；
+   - 新增 **`Ctrl+P`** 与非输入态 **`/`** 快捷键一键展开并聚焦左侧「检索平台」（输入框内附 `Ctrl+P` 键帽提示）。
+3. **右侧面板聚焦「登录信息 + 2FA」并收紧底部留白**：
+   - 放大核心的「登录信息」与「账户 2FA 认证」双主卡字号、内边距与视觉权重；
+   - 将平台主页链接与标签整合为紧凑的单行快捷胶条（`.detail-quick-strip`）；
+   - 移除底部稀疏占位的三列宽表，将 `创建 · 更新 · 密钥更新` 时间戳浓缩为左下角单行微晶胶囊（`.detail-timestamps-inline`），与右下角「删除账户」同处紧凑底栏（`.detail-footer-bar`）。
+
+### 9.4 `DeskAPI` 启动时密码锁与非探测「密钥备忘」专页
+
+1. **可选启动时密码锁（`startupLock.ts` + `StartupLock.tsx`）**：
+   - 支持配置 `4–64` 位任意字符启动密码（Web Crypto 随机盐 + SHA-256 本地校验摘要）与可选闲置重锁时长（仅启动验证 / 15 分钟 / 30 分钟 / 60 分钟），连续 5 次输错触发 60 秒冷却保护；
+   - 锁定时在挂载业务面板前以深空星辰流光密码舱拦截，未解锁前绝不加载 Provider 列表或发起任何后台网络探测；顶栏右侧提供「启动锁」配置与一键锁定入口。
+2. **专用于静态记录的「✦ 密钥备忘」页面（`VaultPanel.tsx` + `vault.toml`）**：
+   - 顶栏新增第四个主页面 **`✦ 密钥备忘`**，持久化于数据目录 `vault.toml`（纳入 `directory_report` 有效目录识别，与 `panel.toml` / `probe.toml` 同级共存），**全程零网络探测**，专用于收纳各类无需/不便在线探测的服务端点（如 Tavily、Serper、OSS、Webhook、向量库等）；
+   - 支持记录**名称、使用场景分类（内置常用场景流光补齐建议，顶部自动汇总场景筛选胶囊）、接口 URL（支持空 URL 纯 Key 记录）、API Key / Token 及多行使用场景与环境变量详细注释**；
+   - 左侧支持关键词/场景复合筛选与指针拖拽排序，右侧提供明文光谱着色查看（自动顺带复制 Key）、一键复制 URL、一键复制 Key 及**一键复制 `.env` 环境变量注释片段**。
+
+### 9.5 第三轮实施核对清单（Round 3 Verification Checklist）
+
+- [x] `ui/`：`52px` 顶栏、`46×42px` 宽幅最小化/最大化/关闭热区，以及 `.modal` / `.drawer` 输入框打字防边缘闪烁修复全部落地；
+- [x] `DeskTodo`：`1080ms + 480ms` 星云启动动画最小时长（兼支持交互早退）、侧栏悬浮轻量描边、移除顶栏夹名并将清晰化 `⋯` 移至右侧、检索默认全局、`/` 斜杠菜单启动台单行注释、以及流光描边按钮质感的待办进度条与勾选框全部落地——通过 `pnpm build` 与 Playwright 全量 E2E（**15 / 15**）；
+- [x] `DeskAuth`：去除右侧顶部亮光、头像专属色与选中/头栏背景解耦、`<AutocompleteInput />` 流光描边建议浮层（`Tab` 应用 + `Ctrl+P` / `/` 快捷键）、以及聚焦登录/2FA + 单行紧凑底部时间戳布局全部落地——通过 `pnpm build` 与 Playwright 全量 E2E（**18 / 18**）；
+- [x] `DeskAPI`：添加目标弹窗输入防闪烁、可选启动时密码锁（含启动拦截与冷却保护）、以及零网络探测的 `vault.toml`「✦ 密钥备忘」页面（URL + Key + 使用场景分类与详细注释 + `.env` 片段复制 + 拖拽排序）全部落地——通过 `pnpm build`、`cargo test --locked`（**46 / 46**）与 Playwright 全量 E2E（**25 / 25**）；
+- [x] 全套渲染截图视觉巡检通过，并重新编译 `DeskTodo.exe`、`DeskAPI.exe`、`DeskAuth.exe` 同步至 `D:\project\DeskToolkit\release\`。
+
+---
+
+## 10. 第四轮精雕细琢：离线可变字体家族、星环免回车解锁、视觉焦点与极速交互（Round 4 Final Polish）
+
+### 10.1 全套离线可变字体内嵌（`Inter Variable` + `JetBrains Mono Variable` + `思源宋体 Noto Serif SC`）
+
+1. **跨应用离线字体底座（`@desktoolkit/ui`）**：
+   - 在 `ui/src/styles/fonts/` 内嵌 `inter-latin-wght-normal.woff2`（`48 KB`）与 `jetbrains-mono-latin-wght-normal.woff2`（`40 KB`），由 Vite 自动哈希打包进三个应用产物，确保任意 Windows 机器开箱即享统一的现代无衬线与等宽数字/代码字形；
+   - 在 `DeskTodo/public/fonts/` 内嵌 TinySoul 同款 **`NotoSerifSC-VariableFont_wght.ttf`（思源宋体可变字体，`200–900` 字重）** 及 `OFL.txt`，彻底避免未安装思源字体的 Windows 回退到锯齿感较强的旧版 `SimSun`（中易宋体）。
+2. **「思源宋体 / 全局思源宋」三级排版切换与光学字重校准**：
+   - 外观面板「字体风格」升级为 **`[现代无衬线 | 思源宋体 | 全局思源宋]`**（兼容原 `sans` / `serif` 并新增 `noto_all`）：可选仅正文启用思源宋体，或像 TinySoul 默认那样将界面与正文统一设为温润人文的思源宋体；
+   - 同步 TinySoul 光学可变字重参数：全局思源宋 UI 字重 `445`，正文 `438`（`letter-spacing: 0.006em`），标题 `h1–h4` `605`，强调 `strong/th` `545`。
+
+### 10.2 双应用统一「星环微晶密码舱」与免回车即时解锁（`DeskAuth` & `DeskAPI`）
+
+1. **视觉升级（`lm-vault-lock-card` + `lm-orbital-crest`）**：
+   - 解锁卡片背后铺设呼吸态双色星云背光（`.lm-lock-nebula-halo`），顶部配备双轨反向微旋星环、双星芒光点与立体微晶锁具核心（`.lm-orbital-crest`）及顶脊流光高光切线；
+   - `DeskAuth` 将原有的 `12px` 小圆点升级为 **`36×42px` 微晶符文凹槽（`.pin-slot`）**：当前待输入位亮起靛青底光标，已输入位绽放径向星芒光核。
+2. **免回车毫秒级自动解锁与中文输入法防拦截**：
+   - `DeskAuth` 新增自动聚焦的隐藏 `type="password"` 输入护盾（强制 Windows 中文输入法保持英文数字直通态，避免候选框吞键需按回车上屏）+ `Digit0–9` / `Numpad0–9` 物理键码双通道捕获 + `isPinQuickMatch` 无损比对，输完最后一位正确 PIN **即时流光解锁，无需按回车**；
+   - `DeskAPI` 启动密码锁同步接入 `isStartupPasswordQuickMatch` 静默摘要比对（输入途中前缀不扣尝试次数），打完最后一个正确字符同样**免回车自动解锁**（输错后按回车或点击按钮才计次提示）。
+
+### 10.3 `DeskAuth` 核心板块黄金视觉焦点下沉与纯键盘极速查码流
+
+1. **核心板块（密码 + 2FA）下沉至黄金焦点带**：
+   - 将平台主页 URL 与标签上移收拢进顶部 `.detail-header`，使账户身份信息一处闭环；
+   - 在头栏与「登录信息 + 账户 2FA 认证」双主卡之间引入 **`0.42 : 1` 弹性光学留白（`.detail-focal-cushion`）**，使密码与 2FA 自然下沉落入面板 `35%–52%` 的黄金视觉焦点区，内容较多时自动收紧并顺畅滚动。
+2. **纯键盘极速查码流**：
+   - 非输入框焦点下支持 **`↑` / `↓` 切换左侧账户**、**`Ctrl+C`（无选中文本时）直接复制当前账户 2FA 验证码（无 2FA 则自动复制密码）**、**`Ctrl+Shift+C` 直接复制密码**，配合 `Ctrl+P` 检索 + `Tab` 补齐实现全程免鼠操作。
+
+### 10.4 `DeskTodo` 干脆启动时长与代码块一键复制 & `DeskAPI` 备忘环境变量名
+
+1. **`DeskTodo`**：
+   - `<NebulaSplash />` 默认时长由 `1080ms + 480ms` 精简至 **`560ms + 300ms`（合计约 `0.86s`）**，兼具星云点亮呼吸感与干脆利落的启动节奏；
+   - 普通 Markdown 代码块右上角升级为带文字反馈的流光描边 **「复制 / ✓ 已复制」** 微钮（`.code-copy-btn`）。
+2. **`DeskAPI`**：
+   - 「✦ 密钥备忘」（`vault.toml`）新增可选字段 **`env_key`（环境变量名，如 `TAVILY_API_KEY`）**：详情头栏以天青等宽微签展示，点击「复制 `.env`」时直接输出项目真实使用的 `TAVILY_BASE_URL="..."` 与 `TAVILY_API_KEY="..."`（留空则按名称自动推断）。
+
+### 10.5 第四轮实施核对清单（Round 4 Verification Checklist）
+
+- [x] `ui/` & 字体资产：离线内嵌 `Inter Variable`、`JetBrains Mono Variable` 与 `Noto Serif SC`（思源宋体可变字体），支持 `[现代无衬线 | 思源宋体 | 全局思源宋]` 切换与光学字重校准，以及共享星环微晶密码舱视觉体系；
+- [x] `DeskTodo`：`560ms + 300ms` 轻快星云启动时长、真实思源宋体渲染、普通代码块悬停流光「复制 / ✓ 已复制」微钮全部落地——通过 `pnpm build` 与 Playwright 全量 E2E（**15 / 15**）；
+- [x] `DeskAuth`：密码与 2FA 核心双卡下沉至黄金视觉焦点、星环微晶凹槽 PIN 锁界面美化、中文输入法防拦截 + 免回车即时自动解锁、以及 `↑`/`↓` + `Ctrl+C` + `Ctrl+Shift+C` 纯键盘查码流全部落地——通过 `pnpm build` 与 Playwright 全量 E2E（**18 / 18**）；
+- [x] `DeskAPI`：星环微晶启动锁美化与免回车即时自动解锁、`vault.toml` 可选环境变量名（`env_key`）与精准 `.env` 片段复制全部落地——通过 `pnpm build`、`cargo test --locked`（**46 / 46**）与 Playwright 全量 E2E（**25 / 25**）；
+- [x] 全套渲染截图巡检通过，并重新编译最新 `DeskTodo.exe`、`DeskAPI.exe`、`DeskAuth.exe` 同步至 `D:\project\DeskToolkit\release\`。
+
+---
+
+## 11. 第五轮打磨：零位移基准锚定、侧栏冒泡动效、宽幅字号/字间距滑轨与外部链接修复（Round 5 Horizon & Typography Polish）
+
+### 11.1 `DeskAuth` 右侧「零位移水平基准线」与左侧轻便「冒泡」重排动画
+
+1. **右侧面板彻底消除切换跳跃（`ΔY = 0px`）**：
+   - **恒定头栏高度（`86px`）**：将网址微胶囊与标签单行内联融入头栏副标题行（`.detail-sub-row`），使 `.detail-header` 不再随有无网址/标签伸缩高度；
+   - **固定黄金焦点高度**：将头栏下方的动态 `flex-grow` 留白改为固定 `36px` 黄金焦点顶距，切断下方联系方式/备注多寡对上方核心板块位置的反向推挤；
+   - **双主卡等高锁定（`min-height: 249px`）与圆环平滑衔接**：统一锁定「登录信息」与「账户 2FA 认证（含空态与 6/8 位态）」高度，并对 2FA 倒计时 `<circle>` 按账户生命周期独立锚定、将切换加载态占位统一为等宽圆点，使切换任意账户时头栏、核心双卡与下方关联联系方式起始 Y 轴 **`ΔY = 0px` 纹丝不动**。
+2. **左侧列表轻便 FLIP「冒泡」上浮动画**：
+   - 当显示密码、复制密码或复制 2FA 验证码刷新「最近使用」顺序时，基于 `useLayoutEffect` + Web Animations API 计算位移差：目标账户带微晶天青描边（`.is-bubbling`）轻盈上浮冒泡至列表顶部，相邻条目同步丝滑避让。
+
+### 11.2 宽范围流光滑轨排版组（`12–24px` 字号 + 可调字间距）与 `DeskTodo` 专注阅读
+
+1. **微晶流光滑轨 + `− / +` 步进排版组（`@desktoolkit/ui`）**：
+   - 将正文字号扩展至 **`12px – 24px`**（`1px` 连续步进）、代码块字号扩展至 **`11px – 20px`**、正文行距扩展至 **`1.45× – 2.20×`**；
+   - 新增可调 **「字间距（`--lm-prose-tracking`）」**（**`-0.020em` ~ `+0.100em`**，`0.005em` 精度，思源宋体下自动叠加 `+0.006em` 光学微距）；点击任意单行数值可复位该项默认，右上角提供一键 **「重置排版」**；
+   - **代码与公式严格字距隔离**：对 `pre`、`code`、`.ordinary-code`、`.markdown-source`、`.katex` 强制 `letter-spacing: 0 !important`，确保大字距下代码缩进对齐与数学公式毫不变形。
+2. **`DeskTodo` 沉浸专注模式（`Ctrl+\`）与底栏待办摘要**：
+   - 顶栏品牌旁新增侧栏折叠微钮及快捷键 **`Ctrl+\`**，一键平滑收起左侧 Note 夹栏；
+   - 底部状态栏自动汇总当前便签内待办进度（如 `即时编辑 · 173 字符 · 待办 1/3`，全部完成时泛起翠绿高亮）。
+3. **修复 `DeskTodo` 网页链接外部浏览器打开问题**：
+   - 根因定位：Tauri v2 `tauri-plugin-opener` 中仅声明 `"opener:allow-open-url"` 时前端 JS 默认 URL 允许域为空（`allow: []`），导致前端直接调用 `openUrl(url)` 被 ACL 拦截；
+   - 修复方案：在 `DeskTodo/src-tauri/src/lib.rs` 新增经协议白名单（`http://`、`https://`、`mailto:`）校验的原生命令 `open_external_url` 直接调用 `app.opener().open_url(...)`，同时在 `capabilities/default.json` 补齐 `"opener:default"` 与 `"opener:allow-default-urls"`，并在悬浮框与 `Ctrl+Click` 上做好默认导航拦截，彻底打通正文链接与待办行内链接的外部浏览器唤起。
+
+### 11.3 `DeskAPI` 四个主标签页外框与双栏分割线统一对齐
+
+- 消除 `API Probe` 与 `密钥备忘` 外层多余边距，使 `Codex / Claude / API Probe / 密钥备忘` 四个主页面的外框顶底左右四边 100% 像素级对齐，并统一 `API Probe` 与 `密钥备忘` 的 `minmax(268px, .30fr) minmax(0, .70fr)` 双栏分割基准线，切换主标签时加入 `130ms` 无位移纯透明度微过渡。
+
+### 11.4 第五轮实施核对清单（Round 5 Verification Checklist）
+
+- [x] `ui/`：`12–24px` 正文字号、`11–20px` 代码字号、`1.45–2.20×` 行距与 `-0.02~+0.10em` 字间距流光滑轨步进器及一键重置排版全部落地；
+- [x] `DeskTodo`：代码/公式字距隔离、`Ctrl+\` 侧栏一键收起专注模式、底栏待办进度摘要、以及 Rust `open_external_url` 外部浏览器唤起修复全部落地——通过 Rust 单测（**19 / 19**）与 Playwright 全量 E2E（**15 / 15**）；
+- [x] `DeskAuth`：右侧恒定 `86px` 头栏 + 固定黄金焦点高度 + `249px` 等高核心双卡（实测跨账户切换 **`ΔY = 0px`** 零跳动）与左侧列表 FLIP 轻便冒泡动画全部落地——通过 Playwright 全量 E2E（**18 / 18**）；
+- [x] `DeskAPI`：四主标签外框与分栏分割线对齐及无位移平滑切换全部落地——通过 Playwright 全量 E2E（**25 / 25**）；
+- [x] 渲染截图巡检通过，并重新编译最新 `DeskTodo.exe`、`DeskAPI.exe`、`DeskAuth.exe` 同步至 `D:\project\DeskToolkit\release\`。

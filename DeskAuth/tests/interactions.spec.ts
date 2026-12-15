@@ -505,6 +505,7 @@ test('查看密码顺带自动复制，默认按最近使用排序且保持当�
   await page.getByRole('button', { name: '选择 Microsoft alice-office 工作账户', exact: true }).click()
   await page.getByRole('button', { name: '显示密码', exact: true }).click()
   await expect(page.getByTestId('password-value')).toHaveText('Office-demo')
+  await expect(page.getByTestId('password-value').locator('.pw-symbol')).toHaveCount(1)
   expect(await clipboard(page)).toBe('Office-demo')
   await expect(page.getByRole('button', { name: '已复制', exact: true })).toBeVisible()
   await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 Microsoft alice-office 工作账户')
@@ -520,6 +521,55 @@ test('查看密码顺带自动复制，默认按最近使用排序且保持当�
   await page.getByRole('button', { name: '复制验证码', exact: true }).click()
   expect(await clipboard(page)).toBe('123456')
   await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 GitHub alice 个人账户')
+
+  // 4. 快捷键 Ctrl+P 聚焦检索平台，输入前缀弹出流光描边建议框并按 Tab 自动补齐
+  await page.keyboard.press('Control+p')
+  const platformBox = page.getByLabel('检索平台', { exact: true })
+  await expect(platformBox).toBeFocused()
+  await platformBox.fill('Gi')
+  const suggestPop = page.getByRole('listbox', { name: '检索平台建议' })
+  await expect(suggestPop).toBeVisible()
+  await expect(suggestPop.getByRole('option').first()).toContainText('GitHub')
+  await page.keyboard.press('Tab')
+  await expect(platformBox).toHaveValue('GitHub')
+  await expect(rows(page)).toHaveCount(2)
+  await page.getByRole('button', { name: '清除平台检索', exact: true }).click()
+  await expect(rows(page)).toHaveCount(4)
+
+  // 5. 纯键盘极速查码流：非输入框焦点下 ↑/↓ 切换账户，Ctrl+C 复制 2FA 验证码，Ctrl+Shift+C 复制密码
+  await page.getByRole('button', { name: '选择 GitHub alice 个人账户', exact: true }).focus()
+  await page.keyboard.press('Control+c')
+  expect(await clipboard(page)).toBe('123456')
+  await page.keyboard.press('Control+Shift+C')
+  expect(await clipboard(page)).toBe('Demo! Password 中文  ')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('region', { name: '账户详情', exact: true }).locator('h2')).toContainText('GitHub')
+  await expect(page.getByRole('region', { name: '账户详情', exact: true })).toContainText('alice-work')
+
+  // 6. 验证侧栏切换不同平台（含/不含主页、标签、2FA 与备注）时，右侧头栏、核心双卡与关联联系方式起始 Y 坐标零跳动（ΔY = 0px）
+  const measureHorizon = () =>
+    page.evaluate(() => {
+      const header = document.querySelector('.detail-header')!.getBoundingClientRect()
+      const grid = document.querySelector('.account-access-grid')!.getBoundingClientRect()
+      const contacts = document.querySelector('.contacts-grid')!.getBoundingClientRect()
+      return {
+        headerH: Math.round(header.height),
+        gridTop: Math.round(grid.top),
+        gridH: Math.round(grid.height),
+        contactsTop: Math.round(contacts.top),
+      }
+    })
+
+  await rows(page).nth(0).click()
+  const h0 = await measureHorizon()
+  for (let i = 1; i < 4; i++) {
+    await rows(page).nth(i).click()
+    const hi = await measureHorizon()
+    expect(hi.headerH).toBe(h0.headerH)
+    expect(hi.gridTop).toBe(h0.gridTop)
+    expect(hi.gridH).toBe(h0.gridH)
+    expect(hi.contactsTop).toBe(h0.contactsTop)
+  }
 })
 
 test('前端 PIN 界面锁：重启重新验证、闲置超时锁定与连续 5 次错误暂时锁定', async ({ page }) => {
@@ -538,8 +588,13 @@ test('前端 PIN 界面锁：重启重新验证、闲置超时锁定与连续 5 
   await page.reload()
   const lockStage = page.getByRole('main', { name: 'PIN 解锁界面' })
   await expect(lockStage).toBeVisible()
+  await expect(lockStage).not.toContainText('本地前端保护')
   await expect(page.locator('.workspace')).toHaveCount(0)
+  // 输入前两位展示微晶槽发光与待输入光标态截图，随后清空再测 5 次错误冷却锁定
+  await page.keyboard.type('25')
+  await page.waitForTimeout(240)
   await page.screenshot({ path: `${REVIEW_DIR}/deskauth-pin-lock.png` })
+  await page.keyboard.press('Escape')
 
   // 连续 5 次输错 PIN 触发界面暂时冷却锁定，且刷新不可绕过
   for (let attempt = 1; attempt <= 5; attempt++) {

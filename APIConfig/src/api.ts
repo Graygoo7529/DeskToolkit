@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { State, Scene, ProbeTask, ProbeResult, InspectionInput, ApiAccount, ApiProbeResult, ApiEndpoint, QuotaInput, ApiProbeProfile, ProxySettings, ProxyMode } from './types'
+import type { State, Scene, ProbeTask, ProbeResult, InspectionInput, ApiAccount, ApiProbeResult, ApiEndpoint, QuotaInput, ApiProbeProfile, ProxySettings, ProxyMode, VaultRecord, VaultRecordInput } from './types'
 
 export const getState = () => invoke<State>('get_state')
 export const saveProxySettings = (settings: ProxySettings) => invoke<State>('save_proxy_settings', { settings })
@@ -85,3 +85,9 @@ export const reorderApiAccounts = (names: string[]) => invoke<ApiAccount[]>('reo
 export const probeApiAccount = (id: string) => invoke<ApiProbeResult>('probe_api_account', { id })
 export const checkApiModel = (id: string, model: string, protocol: 'openai' | 'openai_responses' | 'anthropic' | 'genai') =>
   invoke<ProbeResult>('check_api_model', { id, model, protocol })
+
+export const getVaultRecords = () => invoke<VaultRecord[]>('get_vault_records')
+export const getVaultRecordKey = (id: string) => invoke<string>('get_vault_record_key', { id })
+export const saveVaultRecord = (input: VaultRecordInput) => invoke<VaultRecord[]>('save_vault_record', { input })
+export const deleteVaultRecord = (id: string) => invoke<VaultRecord[]>('delete_vault_record', { id })
+export const reorderVaultRecords = (ids: string[]) => invoke<VaultRecord[]>('reorder_vault_records', { ids })

@@ -46,6 +46,7 @@ async function mockDesktop(page: Page, broken = false) {
           return { dataDir: state.current, workspace: structuredClone(state.directories[state.current!]) };
         }
         if (command === "open_note_file") { state.log.push("open:" + args.noteId); return; }
+        if (command === "open_external_url") { state.log.push("url:" + args.url); return; }
         throw new Error("Unexpected IPC: " + command);
       },
     };
@@ -103,10 +104,13 @@ test("external Markdown edits reload; conflict recovery preserves the draft and 
   await page.getByRole("button", { name: "迁入便签并开始", exact: true }).click();
   await page.getByRole("button", { name: "打开 Markdown 文件", exact: true }).click();
   expect(await page.evaluate(() => (window as any).__disk.log)).toContain("open:note");
-  await page.evaluate(() => { (window as any).__disk.directories["B:\\first"].clusters[0].notes[0].content = "# 文件中的修改"; });
+  await page.evaluate(() => { (window as any).__disk.directories["B:\\first"].clusters[0].notes[0].content = "# 文件中的修改\n\n[官网](https://desktoolkit.example/guide)"; });
   await page.getByRole("button", { name: /数据目录 保存在此设备/ }).click();
   await page.getByRole("button", { name: "重新载入文件", exact: true }).click();
   await expect(page.locator(".note-document h1")).toHaveText("文件中的修改");
+  await page.locator(".note-document a", { hasText: "官网" }).click();
+  await page.getByRole("dialog", { name: "链接详情" }).getByRole("button", { name: "外部浏览器打开", exact: true }).click();
+  expect(await page.evaluate(() => (window as any).__disk.log)).toContain("url:https://desktoolkit.example/guide");
   await page.evaluate(() => {
     (window as any).__disk.directories["B:\\first"].clusters[0].notes[0].content = "# 外部新版本";
     (window as any).__disk.failSave = true;

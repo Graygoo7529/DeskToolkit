@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AuroraButton, StageBackdropFx, StageCrest, TopBar } from '@desktoolkit/ui'
 import { api } from './api'
 import { accountSorts, compareAccounts, matchesAccount, type AccountSort } from './search'
@@ -14,6 +14,7 @@ import type { Account, AppState, ContactLookup, TimeStatus } from './types'
 import Icon from './components/Icon'
 import AccountForm from './components/AccountForm'
 import AccountDetail from './components/AccountDetail'
+import AutocompleteInput from './components/AutocompleteInput'
 import RelatedModal from './components/RelatedModal'
 import StorageModal from './components/StorageModal'
 import TotpModal from './components/TotpModal'
@@ -54,6 +55,7 @@ export default function App() {
 
   const toastTimer = useRef<number>()
   const search = useRef<HTMLInputElement>(null)
+  const platformInput = useRef<HTMLInputElement | null>(null)
   const searchToggle = useRef<HTMLButtonElement>(null)
   const currentIdRef = useRef('')
 
@@ -148,27 +150,206 @@ export default function App() {
     }
   }, [acceptTime])
 
+  const accounts = useMemo(
+    () =>
+      (state?.accounts ?? [])
+        .filter(
+          (a) =>
+            (!favorites || a.favorite) &&
+            (!group || a.group === group) &&
+            matchesAccount(a, query, platform),
+        )
+        .sort((a, b) => compareAccounts(a, b, order, recentMap)),
+    [state, favorites, group, query, platform, order, recentMap],
+  )
+  const current = accounts.find((a) => a.id === selected) ?? accounts[0]
+  currentIdRef.current = current?.id ?? ''
+
+  const accountsListRef = useRef<HTMLDivElement>(null)
+  const rowTopsRef = useRef<Map<string, number>>(new Map())
+  const prevOrderIdsRef = useRef<string[]>([])
+  const pendingBubbleIdRef = useRef<string | null>(null)
+
+  const recordRecent = useCallback(
+    (accountId: string) => {
+      if (!state?.dataDir) return
+      pendingBubbleIdRef.current = accountId
+      setSelected((prev) => prev || currentIdRef.current || accountId)
+      setRecentMap(touchRecentAccount(state.dataDir, accountId))
+    },
+    [state?.dataDir],
+  )
+
+  // Lightweight FLIP "bubble-up" animation when recent-use or sort order moves a row in the sidebar
+  useLayoutEffect(() => {
+    const container = accountsListRef.current
+    if (!container) return
+    const nodes = Array.from(container.querySelectorAll<HTMLElement>('[data-account-id]'))
+    const nextIds = nodes.map((el) => el.dataset.accountId || '')
+    const prevIds = prevOrderIdsRef.current
+    const bubbleId = pendingBubbleIdRef.current
+    pendingBubbleIdRef.current = null
+
+    const samePopulation =
+      prevIds.length > 1 &&
+      prevIds.length === nextIds.length &&
+      prevIds.join(',') !== nextIds.join(',') &&
+      nextIds.every((id) => rowTopsRef.current.has(id))
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+    if (samePopulation && !reducedMotion) {
+      for (const el of nodes) {
+        const id = el.dataset.accountId || ''
+        const prevTop = rowTopsRef.current.get(id)
+        const nextTop = el.getBoundingClientRect().top
+        if (prevTop === undefined) continue
+        const deltaY = prevTop - nextTop
+        if (Math.abs(deltaY) < 1.5 || typeof el.animate !== 'function') continue
+        if (id === bubbleId || deltaY > 2) {
+          el.classList.add('is-bubbling')
+          const anim = el.animate(
+            [
+              { transform: `translate3d(0, ${deltaY}px, 0) scale(0.988)` },
+              { transform: 'translate3d(0, -2px, 0) scale(1.012)', offset: 0.74 },
+              { transform: 'translate3d(0, 0, 0) scale(1)' },
+            ],
+            { duration: 310, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          )
+          const clear = () => el.classList.remove('is-bubbling')
+          anim.onfinish = clear
+          anim.oncancel = clear
+        } else {
+          el.animate(
+            [
+              { transform: `translate3d(0, ${deltaY}px, 0)` },
+              { transform: 'translate3d(0, 0, 0)' },
+            ],
+            { duration: 270, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          )
+        }
+      }
+    }
+
+    const fresh = new Map<string, number>()
+    for (const el of nodes) {
+      const id = el.dataset.accountId
+      if (id) fresh.set(id, el.getBoundingClientRect().top)
+    }
+    rowTopsRef.current = fresh
+    prevOrderIdsRef.current = nextIds
+  }, [accounts])
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
-        !isLocked &&
-        (e.ctrlKey || e.metaKey) &&
-        e.key.toLowerCase() === 'k' &&
-        !form &&
-        !storage &&
-        !lookup &&
-        !totpAccount &&
-        !timeModal &&
-        !pinModal
+        isLocked ||
+        form ||
+        storage ||
+        lookup ||
+        totpAccount ||
+        timeModal ||
+        pinModal
       ) {
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setSearchOpen(true)
         search.current?.focus()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        platformInput.current?.focus()
+        platformInput.current?.select()
+        return
+      }
+      const activeEl = document.activeElement as HTMLElement | null
+      const tag = activeEl?.tagName
+      const inEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(activeEl?.isContentEditable)
+
+      if (!inEditable) {
+        if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault()
+          platformInput.current?.focus()
+          platformInput.current?.select()
+          return
+        }
+        // Pure-keyboard account switching (ArrowUp / ArrowDown)
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.ctrlKey && !e.metaKey && !e.altKey && accounts.length > 1) {
+          e.preventDefault()
+          const idx = accounts.findIndex((a) => a.id === current?.id)
+          const base = idx >= 0 ? idx : 0
+          const delta = e.key === 'ArrowDown' ? 1 : -1
+          const next = accounts[(base + delta + accounts.length) % accounts.length]
+          if (next) setSelected(next.id)
+          return
+        }
+        // Ctrl+Shift+C -> copy password; Ctrl+C (when no text is selected) -> copy 2FA code (or password fallback)
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && current) {
+          const hasTextSelection = Boolean(window.getSelection()?.toString().trim())
+          if (e.shiftKey) {
+            if (current.hasPassword) {
+              e.preventDefault()
+              void api
+                .copyPassword(current.id)
+                .then(() => {
+                  recordRecent(current.id)
+                  notify('密码已复制')
+                })
+                .catch((err) => notify(String(err), true))
+            }
+            return
+          }
+          if (!hasTextSelection) {
+            if (current.totp) {
+              e.preventDefault()
+              void api
+                .code(current.id)
+                .then((otp) => api.copy(otp.code))
+                .then(() => {
+                  recordRecent(current.id)
+                  notify('验证码已复制')
+                })
+                .catch((err) => notify(String(err), true))
+              return
+            }
+            if (current.hasPassword) {
+              e.preventDefault()
+              void api
+                .copyPassword(current.id)
+                .then(() => {
+                  recordRecent(current.id)
+                  notify('密码已复制')
+                })
+                .catch((err) => notify(String(err), true))
+            }
+          }
+        }
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [isLocked, form, storage, lookup, totpAccount, timeModal, pinModal])
+  }, [
+    isLocked,
+    form,
+    storage,
+    lookup,
+    totpAccount,
+    timeModal,
+    pinModal,
+    accounts,
+    current,
+    recordRecent,
+    notify,
+  ])
 
   useEffect(() => {
     if (searchOpen && !isLocked) search.current?.focus()
@@ -187,29 +368,6 @@ export default function App() {
   const platforms = useMemo(
     () => [...new Set(state?.accounts.map((a) => a.platform) ?? [])].sort(),
     [state],
-  )
-  const accounts = useMemo(
-    () =>
-      (state?.accounts ?? [])
-        .filter(
-          (a) =>
-            (!favorites || a.favorite) &&
-            (!group || a.group === group) &&
-            matchesAccount(a, query, platform),
-        )
-        .sort((a, b) => compareAccounts(a, b, order, recentMap)),
-    [state, favorites, group, query, platform, order, recentMap],
-  )
-  const current = accounts.find((a) => a.id === selected) ?? accounts[0]
-  currentIdRef.current = current?.id ?? ''
-
-  const recordRecent = useCallback(
-    (accountId: string) => {
-      if (!state?.dataDir) return
-      setSelected((prev) => prev || currentIdRef.current || accountId)
-      setRecentMap(touchRecentAccount(state.dataDir, accountId))
-    },
-    [state?.dataDir],
   )
 
   const clearFilters = () => {
@@ -424,14 +582,15 @@ export default function App() {
                   )}
                   <div className="search-box platform-search luminous-float-box">
                     <Icon name="grid" size={15} />
-                    <input
-                      aria-label="检索平台"
-                      list="filter-platforms"
+                    <AutocompleteInput
+                      inputRef={platformInput}
+                      ariaLabel="检索平台"
+                      options={platforms}
                       value={platform}
-                      onChange={(e) => setPlatform(e.target.value)}
+                      onChange={setPlatform}
                       placeholder="检索平台"
                     />
-                    {platform && (
+                    {platform ? (
                       <button
                         className="icon-btn"
                         aria-label="清除平台检索"
@@ -439,13 +598,10 @@ export default function App() {
                       >
                         <Icon name="close" size={12} />
                       </button>
+                    ) : (
+                      <kbd title="按 Ctrl+P 或 / 快速定位平台检索">Ctrl+P</kbd>
                     )}
                   </div>
-                  <datalist id="filter-platforms">
-                    {platforms.map((p) => (
-                      <option key={p} value={p} />
-                    ))}
-                  </datalist>
                   <div className="filter-row">
                     <div className="segmented">
                       <button
@@ -489,11 +645,12 @@ export default function App() {
                     </div>
                   )}
                 </div>
-                <div className="accounts-list">
+                <div ref={accountsListRef} className="accounts-list">
                   {accounts.length ? (
                     accounts.map((a) => (
                       <div
                         key={a.id}
+                        data-account-id={a.id}
                         className={`account-row aurora-sheath-hover ${a.id === current?.id ? 'active aurora-sheath-calm' : ''}`}
                         style={{ '--account-color': a.color } as CSSProperties}
                       >
