@@ -22,7 +22,7 @@
 - **白盒站点与软件记忆手册（Playbooks）**：以本地 Markdown（`<数据目录>/playbooks/*.md`）沉淀可复用的网站与软件导航经验，支持随时查看、编辑、锁定（Pin）与删除。
 - **可选本地 Agent / MCP 回环桥**：默认绑定本机回环 `127.0.0.1:17635`（未设置 `CUA_BRIDGE_TOKEN` 时自动拒绝一切外部写控制请求），供本机其它桌面工具或 MCP 客户端按需桥接。
 
-详细的实时看屏共创与架构说明见 [docs/live-cowork-guide.md](docs/live-cowork-guide.md)。
+详细的设计理念与四方协同介绍见 [DeskPilot 介绍文章](../assets/DeskPilot-introduction.md)，实时看屏共创操作说明见 [docs/live-cowork-guide.md](docs/live-cowork-guide.md)。
 
 ---
 
