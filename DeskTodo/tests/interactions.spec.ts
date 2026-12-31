@@ -78,14 +78,21 @@ test("markdown input becomes formatted and stays editable with undo, IME and ref
   expect(await raw(page)).toContain("**bold**");
 });
 
-test("slash opens at the caret, dismisses on typing/click, and mouse/keyboard insert works", async ({ page }) => {
+async function openSlashMenuInNewNote(page: Page) {
   await start(page);
   await page.getByRole("button", { name: "新建便签", exact: true }).click();
   const body = page.getByRole("textbox", { name: "便签正文", exact: true });
+  await expect(body).toHaveText("");
   await body.click();
-  await page.keyboard.type("/");
+  await expect(body).toBeFocused();
+  await body.press("/");
   const menu = page.getByRole("menu", { name: "插入内容" });
   await expect(menu).toBeVisible();
+  return { body, menu };
+}
+
+test("slash opens at the caret, dismisses on typing/click, and mouse/keyboard insert works", async ({ page }) => {
+  const { body, menu } = await openSlashMenuInNewNote(page);
   const caret = await body.evaluate(el => {
     const range = window.getSelection()!.getRangeAt(0).cloneRange();
     const r = range.getBoundingClientRect();
@@ -96,8 +103,11 @@ test("slash opens at the caret, dismisses on typing/click, and mouse/keyboard in
   expect(Math.abs(box.x - caret.left)).toBeLessThan(12);
   await page.keyboard.type("a");
   await expect(menu).not.toBeVisible();
-  await page.keyboard.press("Control+a"); await page.keyboard.press("Backspace");
-  await page.keyboard.type("/");
+
+  // A slash after existing text must start in a new, empty paragraph.
+  await body.press("Enter");
+  await expect(body.locator("p")).toHaveText(["/a", ""]);
+  await body.press("/");
   await expect(menu).toBeVisible();
   await page.getByRole("menuitem", { name: /待办纸/ }).click();
   await expect(page.getByRole("region", { name: "待办纸", exact: true })).toBeVisible();
@@ -347,7 +357,7 @@ test("todo IME composition & paired Chinese brackets, drag reorder, collapse, an
   await page.screenshot({ path: testInfo.outputPath("desktodo-editor-outline.png") });
 });
 
-test("global vs current-folder search prioritizes title matches and /launch block manages & reorders items", async ({ page }, testInfo) => {
+test("global search prioritizes title matches and opens the selected note across folders", async ({ page }, testInfo) => {
   await start(page);
   const title = page.getByRole("textbox", { name: "便签标题", exact: true });
   await title.fill("常规记录");
@@ -373,19 +383,16 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   await expect(options.first()).toContainText("标题命中");
   await page.screenshot({ path: testInfo.outputPath("desktodo-global-search.png") });
   await options.first().click();
+  await expect(dropdown).toBeHidden();
   await expect(title).toHaveValue("架构蓝图总览");
-
-  // 用 / 唤出并插入启动台（/launch），添加文件夹与终端命令并排序、折叠持久化
   const body = page.getByRole("textbox", { name: "便签正文", exact: true });
   await expect(body).toContainText("这是设计正文。");
-  await body.locator("p").last().click();
-  await page.keyboard.press("Control+End");
-  await page.keyboard.press("Enter");
-  await page.keyboard.type("/");
-  const slashMenu = page.getByRole("menu", { name: "插入内容" });
-  await expect(slashMenu).toBeVisible();
+});
+
+test("slash menu inserts a launch block and saves reordered items as Markdown", async ({ page }, testInfo) => {
+  const { menu } = await openSlashMenuInNewNote(page);
   await page.screenshot({ path: testInfo.outputPath("desktodo-slash-menu.png") });
-  await page.getByRole("menuitem", { name: /启动台/ }).click();
+  await menu.getByRole("menuitem", { name: /启动台/ }).click();
 
   const launch = page.getByRole("region", { name: "启动台", exact: true });
   await expect(launch).toBeVisible();
