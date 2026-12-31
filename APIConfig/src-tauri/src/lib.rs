@@ -770,10 +770,7 @@ fn delete_vault_record(app: AppHandle, id: String) -> Result<Vec<VaultRecordView
 }
 
 #[tauri::command]
-fn reorder_vault_records(
-    app: AppHandle,
-    ids: Vec<String>,
-) -> Result<Vec<VaultRecordView>, String> {
+fn reorder_vault_records(app: AppHandle, ids: Vec<String>) -> Result<Vec<VaultRecordView>, String> {
     let _guard = data::lock()?;
     let records = data::load_vault_records(&app)?;
     let ordered = reorder(&records, &ids, |r| &r.id)?;

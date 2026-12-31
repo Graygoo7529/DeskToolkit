@@ -1,0 +1,16 @@
+# Node & Vite 前端构建产物
+node_modules/
+dist/
+dist-ssr/
+
+# Rust & Tauri 编译缓存与产物
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# 运行期浏览器隔离 Profile、截图审计日志与本地覆盖配置
+.env
+.env.*
+!.env.example
+out/
+browser-profile/
+*.log

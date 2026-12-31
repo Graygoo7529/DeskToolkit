@@ -4,7 +4,7 @@ async function capture(page: Page, testInfo: TestInfo, name: string) {
   await page.screenshot({ path: testInfo.outputPath(name) })
 }
 
-test('鍦板尯浠ｇ悊鍦ㄥ叏灞€鍙紑鍏冲苟淇濆瓨涓哄叏灞€璁剧疆', async ({ page }) => {
+test('地区代理在全局可开关并保存为全局设置', async ({ page }) => {
   await fixture(page)
   const toggle = page.locator('.proxy-toggle')
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
@@ -362,6 +362,7 @@ test('API 订阅保留模型过滤、协议切换与 Kimi Key 编辑', async ({ 
   await panel.getByLabel('过滤模型').fill('')
   await panel.getByRole('button', { name: 'Anthropic', exact: true }).click()
   await panel.getByRole('button', { name: /qwen3\.7-plus/ }).click()
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).__fixture.calls.findLast((c: any) => c.cmd === 'check_api_model')))).toBe(true)
   const check = await page.evaluate(() => (window as any).__fixture.calls.findLast((c: any) => c.cmd === 'check_api_model'))
   expect(check.args.protocol).toBe('anthropic')
   expect(check.args.model).toBe('qwen3.7-plus')
@@ -379,6 +380,7 @@ test('API 订阅保留模型过滤、协议切换与 Kimi Key 编辑', async ({ 
 })
 
 test('来源身份色贯穿已应用目标，选中与取消只改变匹配光晕', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await fixture(page); await idle(page)
   const panel = codex(page)
   const relay = panel.locator('.provider-card').filter({ has: page.getByRole('button', { name: 'Relay', exact: true }) })
@@ -489,15 +491,13 @@ for (const scene of ['Codex', 'Claude'] as const) {
   })
 }
 
-const REVIEW_DIR = 'C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots'
-
-test('DeskAPI：Codex 与 Claude 编辑回显已配置密钥、分来源地区代理策略、点击模型行检测并自动复制 ID', async ({ page, context }) => {
+test('DeskAPI：Codex 与 Claude 编辑回显已配置密钥、分来源地区代理策略、点击模型行检测并自动复制 ID', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await fixture(page)
   await idle(page)
   await expect(page.locator('.lm-brand-title')).toHaveText('DeskAPI')
 
-  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-codex.png` })
+  await capture(page, testInfo, 'deskapi-codex.png')
 
   // 1. Codex Provider 编辑自动回显已配置 API Key + 切换分来源代理策略
   let drawer = await details(page, 'Kimi')
@@ -509,7 +509,7 @@ test('DeskAPI：Codex 与 Claude 编辑回显已配置密钥、分来源地区�
   await editDialog.getByRole('button', { name: '显示', exact: true }).click()
   await expect(keyInput).toHaveAttribute('type', 'text')
   await editDialog.getByRole('group', { name: 'Provider 地区代理策略' }).getByRole('button', { name: '强制直连', exact: true }).click()
-  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-provider-edit.png` })
+  await capture(page, testInfo, 'deskapi-provider-edit.png')
   await editDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(editDialog).toHaveCount(0)
 
@@ -543,10 +543,10 @@ test('DeskAPI：Codex 与 Claude 编辑回显已配置密钥、分来源地区�
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('qwen3.7-plus')
   await expect(page.locator('.toast').last()).toContainText('已复制模型 ID：qwen3.7-plus')
   await expect.poll(() => page.evaluate(() => (window as any).__fixture.calls.some((c: any) => c.cmd === 'check_api_model' && c.args.model === 'qwen3.7-plus'))).toBe(true)
-  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-probe.png` })
+  await capture(page, testInfo, 'deskapi-probe.png')
 })
 
-test('DeskAPI：非探测密钥备忘页面（URL/Key/使用场景注释）与启动时密码锁', async ({ page, context }) => {
+test('DeskAPI：非探测密钥备忘页面（URL/Key/使用场景注释）与启动时密码锁', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await fixture(page)
   await idle(page)
@@ -591,7 +591,7 @@ test('DeskAPI：非探测密钥备忘页面（URL/Key/使用场景注释）与�
     () => (window as any).__fixture.calls.filter((c: any) => c.cmd === 'inspect_provider' || c.cmd === 'probe_api_account').length,
   )
   expect(probeCountAfter).toBe(probeCountBefore)
-  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-vault.png` })
+  await capture(page, testInfo, 'deskapi-vault.png')
 
   // 2. 配置启动时密码保护，模拟重新启动应用后输入正确密码即免回车自动解锁
   await page.getByRole('button', { name: '启动锁', exact: true }).click()
@@ -606,7 +606,7 @@ test('DeskAPI：非探测密钥备忘页面（URL/Key/使用场景注释）与�
   const lockStage = page.getByRole('main', { name: '启动密码验证界面' })
   await expect(lockStage).toBeVisible()
   await expect(page.locator('.scene-workspace')).toHaveCount(0)
-  await page.screenshot({ path: `${REVIEW_DIR}/deskapi-startup-lock.png` })
+  await capture(page, testInfo, 'deskapi-startup-lock.png')
 
   // 输错并提交会提示剩余尝试次数；随后输入正确密码无需按回车/无需点按钮即刻自动解锁
   await lockStage.getByLabel('启动密码', { exact: true }).fill('wrong')

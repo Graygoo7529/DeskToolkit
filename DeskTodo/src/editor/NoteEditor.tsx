@@ -183,8 +183,13 @@ export default function NoteEditor({ content, onChange, onReady, onNotify }: Pro
           !parent.parent.textContent.trim()
         ) {
           requestAnimationFrame(() => {
+            const activeEl = view.dom.ownerDocument.activeElement;
+            const editorFocused =
+              view.hasFocus() ||
+              activeEl === view.dom ||
+              Boolean(activeEl && view.dom.contains(activeEl));
             if (
-              !view.hasFocus() ||
+              !editorFocused ||
               view.state.selection.from !== from + 1 ||
               view.state.doc.textBetween(from, from + 1) !== "/"
             ) {

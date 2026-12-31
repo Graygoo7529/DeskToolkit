@@ -60,6 +60,14 @@ Accounts can be grouped and marked as favorites. You can also save recovery code
 
 ![2FAuth — verification codes](../README.assets/08-2fauth-验证码.png)
 
+## DeskPilot: A live screen co-pilot for browser and desktop workflows
+
+Copying screenshots back and forth breaks concentration when you are comparing tabs, debugging an interface, or filling out repetitive forms. DeskPilot combines a built-in multi-tab WebView2 browser, a floating corner co-pilot pod, and a click-through desktop overlay connected directly to OpenAI and Google Gemini native multimodal and Computer-Use APIs.
+
+You can delegate bounded browser or desktop tasks with smooth cursor trajectories, pre-action safety approvals, and instant human takeover—or turn on live screen & voice co-work to talk through what is on your screen, highlight lines and controls with numbered aurora callouts, sketch KaTeX formulas and SVG diagrams on an erasable chalkboard, and query user-selected local workspaces via ACP CLI subagents. Reusable navigation tips are stored as plain Markdown playbooks in your local data directory.
+
+[DeskPilot usage and build instructions (Chinese)](../DeskPilot/README.md)
+
 ## What the tools have in common
 
 They all work with local files. Each project has its own data directory, which you can choose and back up. You can also use other applications to inspect the Markdown, JSON, or configuration files inside. There is no hidden, shared database for the whole collection, and removing one project does not affect another project's data.
@@ -68,7 +76,7 @@ The tools also aim to keep important actions visible: you can view and change da
 
 ## Local data and security
 
-These tools do not upload stored data to the cloud by default, but storing something locally does not mean it is encrypted. DeskAuth and 2FAuth currently use plaintext JSON, with no master password or disk encryption provided by the applications. APIConfig also stores API keys in local configuration files. Keep data directories, backups, and exported files in a trusted location. Masking a password on screen only hides the text from view; it does not encrypt it.
+These tools do not upload stored data to the cloud by default, but storing something locally does not mean it is encrypted. DeskAuth and 2FAuth currently use plaintext JSON, with no master password or disk encryption provided by the applications. APIConfig and DeskPilot also store API keys in local configuration files (and when running tasks or live co-work in DeskPilot, relevant screen frames, page summaries, or voice audio are sent directly to the OpenAI or Google Gemini APIs you configure). Keep data directories, backups, and exported files in a trusted location. Masking a password on screen only hides the text from view; it does not encrypt it.
 
 ## Development and builds
 
@@ -76,6 +84,7 @@ The projects use Tauri, React, TypeScript, and Rust. Development and release bui
 
 | Project | Development port | Install dependencies |
 | --- | ---: | --- |
+| DeskPilot | 1426 | `pnpm install --frozen-lockfile` |
 | APIConfig | 1430 | `pnpm install --frozen-lockfile` |
 | DeskFinger | 1431 | `pnpm install --frozen-lockfile` |
 | 2FAuth | 1432 | `pnpm install --frozen-lockfile` |

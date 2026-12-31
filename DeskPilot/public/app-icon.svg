@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="96" y1="928" x2="928" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#141b2d"/>
+      <stop offset=".52" stop-color="#293862"/>
+      <stop offset="1" stop-color="#4361a8"/>
+    </linearGradient>
+    <linearGradient id="aurora" x1="220" y1="220" x2="800" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e0f2fe"/>
+      <stop offset=".48" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#a5b4fc"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="984" height="984" rx="226" fill="url(#bg)"/>
+  <rect x="40" y="40" width="944" height="944" rx="206" fill="none" stroke="#e2e8f0" stroke-opacity=".22" stroke-width="4"/>
+  <circle cx="512" cy="512" r="292" fill="none" stroke="#bae6fd" stroke-opacity=".26" stroke-width="18" stroke-dasharray="48 34"/>
+  <path d="M276 692C330 584 422 492 536 446" fill="none" stroke="url(#aurora)" stroke-opacity=".55" stroke-width="26" stroke-linecap="round"/>
+  <path d="M402 282L764 456L558 530L486 736L402 282Z" fill="url(#aurora)" fill-opacity=".20" stroke="url(#aurora)" stroke-width="38" stroke-linejoin="round"/>
+  <circle cx="268" cy="316" r="22" fill="#e0f2fe"/>
+  <circle cx="754" cy="726" r="18" fill="#a5b4fc" fill-opacity=".85"/>
+</svg>

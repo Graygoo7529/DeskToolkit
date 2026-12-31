@@ -493,13 +493,11 @@ test('收起搜索清除隐藏条件，排序保持当前账户，长列表独�
   await expect(rows(page)).toHaveCount(28)
 })
 
-const REVIEW_DIR = 'C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots'
-
-test('查看密码顺带自动复制，默认按最近使用排序且保持当前查看账户稳定', async ({ page }) => {
+test('查看密码顺带自动复制，默认按最近使用排序且保持当前查看账户稳定', async ({ page }, info) => {
   await fixture(page)
   await expect(page.getByLabel('账户排序')).toHaveValue('recent')
   await expect(rows(page).first()).toHaveAttribute('aria-label', '选择 GitHub alice 个人账户')
-  await page.screenshot({ path: `${REVIEW_DIR}/deskauth-main.png` })
+  await page.screenshot({ path: info.outputPath('deskauth-main.png') })
 
   // 1. 切换到 Microsoft 并点击「显示密码」：既展示明文，又自动复制密码并置顶
   await page.getByRole('button', { name: '选择 Microsoft alice-office 工作账户', exact: true }).click()
@@ -572,7 +570,7 @@ test('查看密码顺带自动复制，默认按最近使用排序且保持当�
   }
 })
 
-test('前端 PIN 界面锁：重启重新验证、闲置超时锁定与连续 5 次错误暂时锁定', async ({ page }) => {
+test('前端 PIN 界面锁：重启重新验证、闲置超时锁定与连续 5 次错误暂时锁定', async ({ page }, info) => {
   await fixture(page)
   await page.getByRole('button', { name: '界面锁', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -593,7 +591,7 @@ test('前端 PIN 界面锁：重启重新验证、闲置超时锁定与连续 5 
   // 输入前两位展示微晶槽发光与待输入光标态截图，随后清空再测 5 次错误冷却锁定
   await page.keyboard.type('25')
   await page.waitForTimeout(240)
-  await page.screenshot({ path: `${REVIEW_DIR}/deskauth-pin-lock.png` })
+  await page.screenshot({ path: info.outputPath('deskauth-pin-lock.png') })
   await page.keyboard.press('Escape')
 
   // 连续 5 次输错 PIN 触发界面暂时冷却锁定，且刷新不可绕过

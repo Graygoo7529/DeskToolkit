@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Grant Tauri IPC, window dragging, and global shortcut permissions strictly to internal UI webviews (never to external browser-tab-* webviews)",
+  "windows": ["browser-main", "copilot-pod", "desktop-fx"],
+  "webviews": ["browser-chrome", "copilot-pod", "desktop-fx"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-set-focus",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-is-registered"
+  ]
+}

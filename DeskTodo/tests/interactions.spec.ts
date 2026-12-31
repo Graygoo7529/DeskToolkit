@@ -18,7 +18,7 @@ async function raw(page: Page) {
   return value;
 }
 
-test("first launch is one inbox and paper with a compact reading surface", async ({ page }) => {
+test("first launch is one inbox and paper with a compact reading surface", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.message));
   await start(page);
@@ -28,8 +28,7 @@ test("first launch is one inbox and paper with a compact reading surface", async
   expect(await page.locator(".note-document").evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBe(15);
   await expect(page.getByText("保持流动")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "复制 note", exact: true })).toHaveCount(0);
-  await page.screenshot({ path: "test-results/desktodo-main.png" });
-  await page.screenshot({ path: "C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots/desktodo-main.png" });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-main.png") });
   expect(errors).toEqual([]);
 });
 
@@ -276,9 +275,7 @@ test("dragging folders and notes persists their order without switching the acti
   await expect(tabs).toHaveText(["Second", "First"]);
 });
 
-const REVIEW_DIR = "C:/Users/Aogo/.gemini/antigravity-cli/brain/ae6762a2-9ca7-4a01-ab27-99a4bb835dcb/scratch/screenshots";
-
-test("todo IME composition & paired Chinese brackets, drag reorder, collapse, and link popover work cleanly", async ({ page, context }) => {
+test("todo IME composition & paired Chinese brackets, drag reorder, collapse, and link popover work cleanly", async ({ page, context }, testInfo) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await start(page);
   await setMarkdown(
@@ -347,10 +344,10 @@ test("todo IME composition & paired Chinese brackets, drag reorder, collapse, an
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("const answer: number = 42;");
   await expect(page.locator(".note-footer")).toContainText("待办 1/3");
 
-  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-editor-outline.png` });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-editor-outline.png") });
 });
 
-test("global vs current-folder search prioritizes title matches and /launch block manages & reorders items", async ({ page }) => {
+test("global vs current-folder search prioritizes title matches and /launch block manages & reorders items", async ({ page }, testInfo) => {
   await start(page);
   const title = page.getByRole("textbox", { name: "便签标题", exact: true });
   await title.fill("常规记录");
@@ -374,7 +371,7 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   await expect(options).toHaveCount(2);
   await expect(options.first()).toContainText("架构蓝图总览");
   await expect(options.first()).toContainText("标题命中");
-  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-global-search.png` });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-global-search.png") });
   await options.first().click();
   await expect(title).toHaveValue("架构蓝图总览");
 
@@ -387,7 +384,7 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   await page.keyboard.type("/");
   const slashMenu = page.getByRole("menu", { name: "插入内容" });
   await expect(slashMenu).toBeVisible();
-  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-slash-menu.png` });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-slash-menu.png") });
   await page.getByRole("menuitem", { name: /启动台/ }).click();
 
   const launch = page.getByRole("region", { name: "启动台", exact: true });
@@ -407,7 +404,7 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   await dialog.getByRole("button", { name: "保存启动项", exact: true }).click();
 
   await expect(launch.locator(".launch-card")).toHaveCount(2);
-  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-launch-block.png` });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-launch-block.png") });
 
   // 键盘/拖拽排序启动项并校验 Markdown 往返持久化
   await launch.locator(".sortable-item").last().press("Alt+ArrowUp");
@@ -418,13 +415,14 @@ test("global vs current-folder search prioritizes title matches and /launch bloc
   expect(md).toContain("powershell,keep");
 });
 
-test("Round 2: 52px TopBar, nebula splash, horizontal tab carousel, Shift+Esc/Ctrl+Tab & shortcut recorder, typography studio, and tray hosting pref", async ({ page }) => {
+test("Round 2: 52px TopBar, nebula splash, horizontal tab carousel, Shift+Esc/Ctrl+Tab & shortcut recorder, typography studio, and tray hosting pref", async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const launchStartedAt = Date.now();
   await page.goto("/");
   // 星云轻量启动动画在首屏保持精简干脆的默认时长（~0.56s 绽放 + 0.30s 消散），无交互时自然驻留并平滑消散
   const splash = page.getByTestId("nebula-launch-splash");
   await expect(splash).toBeVisible();
-  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-nebula-splash.png` });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-nebula-splash.png") });
   await expect(splash).toHaveCount(0, { timeout: 2600 });
   expect(Date.now() - launchStartedAt).toBeGreaterThanOrEqual(500);
   await page.getByRole("button", { name: "开始使用", exact: true }).click();
@@ -489,7 +487,7 @@ test("Round 2: 52px TopBar, nebula splash, horizontal tab carousel, Shift+Esc/Ct
   await expect(studio.getByRole("switch", { name: "关闭后后台托管", exact: true })).toHaveAttribute("aria-checked", "true");
   await studio.getByRole("button", { name: "恢复默认", exact: true }).click();
   await expect(studio.getByRole("button", { name: "配置向前切换便签快捷键", exact: true })).toContainText("Shift + Esc");
-  await page.screenshot({ path: `${REVIEW_DIR}/desktodo-round2-studio.png` });
+  await page.screenshot({ path: testInfo.outputPath("desktodo-round2-studio.png") });
   await studio.getByRole("button", { name: "重置排版", exact: true }).click();
   expect(
     await page.locator(".note-document").evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),

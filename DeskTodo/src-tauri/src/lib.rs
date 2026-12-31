@@ -426,10 +426,10 @@ fn sync_tray_icon(app: &AppHandle, enabled: bool) -> Result<(), String> {
             existing.set_visible(true).map_err(|e| e.to_string())?;
             return Ok(());
         }
-        let show_item =
-            MenuItem::with_id(app, "show", "显示 DeskTodo", true, None::<&str>).map_err(|e| e.to_string())?;
-        let quit_item =
-            MenuItem::with_id(app, "quit", "退出 DeskTodo", true, None::<&str>).map_err(|e| e.to_string())?;
+        let show_item = MenuItem::with_id(app, "show", "显示 DeskTodo", true, None::<&str>)
+            .map_err(|e| e.to_string())?;
+        let quit_item = MenuItem::with_id(app, "quit", "退出 DeskTodo", true, None::<&str>)
+            .map_err(|e| e.to_string())?;
         let menu = Menu::with_items(app, &[&show_item, &quit_item]).map_err(|e| e.to_string())?;
 
         let mut builder = TrayIconBuilder::with_id(TRAY_ID)

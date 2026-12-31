@@ -486,6 +486,7 @@ export default function ApiPanel({
   }
 
   const handleModelRowClick = async (modelId: string) => {
+    void checkModel(modelId)
     try {
       await navigator.clipboard?.writeText(modelId)
     } catch {
@@ -494,7 +495,6 @@ export default function ApiPanel({
     setCopiedModelId(modelId)
     pushToast('success', `已复制模型 ID：${modelId}`)
     window.setTimeout(() => setCopiedModelId((cur) => (cur === modelId ? null : cur)), 1500)
-    void checkModel(modelId)
   }
 
   const modelCheckKey = (model: string) => (selected ? `${selected.id}:${protocol}:${model}` : '')
