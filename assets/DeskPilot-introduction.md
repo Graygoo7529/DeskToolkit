@@ -4,6 +4,8 @@
 
 DeskPilot 想尝试的是一种更自然、更从容的协作方式：让智能助手直接来到你正在工作的屏幕旁边，能看见你眼前的画面，能随时和你语音交谈；需要讲解时在屏幕上标出具体位置，需要代劳时再分步骤稳妥地帮你在网页或桌面软件里把事情做完。
 
+项目地址：[https://github.com/Graygoo7529/DeskToolkit/tree/main/DeskPilot](https://github.com/Graygoo7529/DeskToolkit/tree/main/DeskPilot)
+
 ---
 
 ## 一、从“轮流收发消息”到连续的边看边聊
