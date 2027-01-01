@@ -17,8 +17,15 @@ test('地区代理在全局可开关并保存为全局设置', async ({ page }) 
   await expect(dialog.locator('input').nth(2)).toHaveValue('http://127.0.0.1:7897')
 })
 
-async function fixture(page: Page, options: { delay?: number; count?: number } = {}) {
-  await page.addInitScript(({ delay, count }) => {
+// Register before navigation for startup checks, or after idle() for a manual batch.
+async function holdInspections(page: Page) {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  await page.exposeFunction('__waitForInspections', () => promise)
+  return resolve
+}
+
+async function fixture(page: Page, options: { count?: number } = {}) {
+  await page.addInitScript(({ count }) => {
     const inspection = (profile = 'none') => ({ models_path: '', models_auth_mode: 'auto', quota: { profile } })
     const provider = (name: string, adapter = 'none') => ({ name, color: name === 'Relay' ? '#86CDB7' : '#A7B8EF', url: `https://${name.toLowerCase().replace(/ /g, '-')}.example/v1`, key_masked: 'test…only', inspection: inspection(adapter) })
     const initial = {
@@ -39,13 +46,13 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
       { id: 'balance_deepseek', kind: 'balance', label: '余额 [DeepSeek]', description: '', layout_ids: ['balance'], layout_label: '账户余额', blocks: [{ component: 'balance_card', source: 'balance', title: '账户余额' }] },
     ]
     const account = (name: string, kimi = false) => ({ id: `api:${name}`, name, kind: 'subscription',
-      url: 'https://fixture.example/v1', key_masked: 'fixture…only', color: '#A7B8EF', configured: true, console_url: '',
+      url: 'https://fixture.example/v1', key_masked: 'fixture…only', color: '#A7B8EF', configured: true, console_url: '', proxy_mode: 'global',
       endpoints: [{ protocol: 'openai', url: 'https://fixture.example/v1', auth_mode: 'auto' }, ...kimi ? [] : [{ protocol: 'anthropic', url: 'https://fixture.example/anthropic', auth_mode: 'auto' }]],
       quota: { profile: kimi ? 'quota_kimi' : 'none' },
     })
     let apiAccounts = [account('Token Plan'), account('Kimi Code', true)]
     let vaultRecords: any[] = JSON.parse(localStorage.getItem('fixture-vault') ?? '[]')
-    const controls = { calls: [] as { cmd: string; args: any }[], delay: delay ?? 50, folder: 'D:\\Fixtures\\Moved', failDirectory: false, failModels: false, failKimi: false, failQuota: false, failProbe: false, kimiPartial: false }
+    const controls = { calls: [] as { cmd: string; args: any }[], folder: 'D:\\Fixtures\\Moved', failDirectory: false, failModels: false, failKimi: false, failQuota: false, failProbe: false, kimiPartial: false }
     ;(window as any).__fixture = controls
     ;(window as any).__TAURI_INTERNALS__ = { invoke: async (cmd: string, args: any = {}) => {
       controls.calls.push({ cmd, args })
@@ -65,7 +72,7 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
       if (cmd === 'create_quota_profile') return { id: 'custom_fixture', kind: args.input.kind, label: args.input.label, description: '使用当前账号地址和 Key', layout_ids: ['custom_fixture_layout'], layout_label: args.input.layout_label, blocks: args.input.blocks, editable: true }
       if (cmd === 'get_api_accounts') return apiAccounts
       if (cmd === 'probe_api_account') {
-        await new Promise((resolve) => setTimeout(resolve, controls.delay))
+        await new Promise((resolve) => setTimeout(resolve, 50))
         if (controls.failProbe) throw '网络连接失败'
         const current = apiAccounts.find((a) => a.id === args.id)!
         const isKimi = current.quota.profile === 'quota_kimi'
@@ -123,7 +130,7 @@ async function fixture(page: Page, options: { delay?: number; count?: number } =
       }
       if (cmd === 'inspect_provider') {
         const p = providers.find((p: any) => p.name === args.name)
-        await new Promise((resolve) => setTimeout(resolve, controls.delay))
+        await (window as any).__waitForInspections?.()
         if (args.task === 'quota' && p.inspection.quota.profile === 'none') return { ...base(), status: 'skipped', message: '未配置额度查询，已跳过' }
         if (args.name === 'Offline' || (args.task === 'models' && controls.failModels)) return { ...base(), status: 'error', message: 'HTTP 401 · 认证失败或无权限', http_status: 401 }
         if (args.task === 'models') return { ...base(), models: [{ id: 'fixture-opus', name: 'Fixture Opus' }, { id: 'fixture-fast', name: null }] }
@@ -171,14 +178,18 @@ async function idle(page: Page) { await expect(codex(page).locator('.pane-footer
 async function details(page: Page, name: string) { await page.getByRole('button', { name: `查看 ${name} 详情`, exact: true }).click(); return page.getByRole('dialog') }
 
 test('启动只检查连接一次，检查期间仍可选择与应用', async ({ page }, testInfo) => {
-  await fixture(page, { delay: 2000 })
+  const release = await holdInspections(page)
+  await fixture(page)
   const panel = codex(page)
-  await expect(panel.locator('.pane-footer').first()).toContainText('启动连接检查')
+  const progress = panel.locator('.pane-footer').first()
+  await expect(progress).toContainText('启动连接检查')
   await panel.getByRole('button', { name: 'Kimi', exact: true }).click()
   const apply = panel.getByRole('button', { name: '应用「Kimi」到「Personal」', exact: true })
   await expect(apply).toBeInViewport()
   await apply.click()
   await expect(panel.getByRole('button', { name: 'Personal 已使用 Kimi', exact: true })).toBeDisabled()
+  await expect(progress).toContainText('启动连接检查 0 / 3')
+  release()
   await idle(page)
   await page.getByRole('tab', { name: 'Claude', exact: true }).click()
   await page.getByRole('tab', { name: 'Codex', exact: true }).click()
@@ -231,10 +242,14 @@ test('详情重试失败保留上次模型并能重新打开', async ({ page }) 
 })
 
 test('详情中连续展开模型和额度时都会自动查询', async ({ page }) => {
-  await fixture(page, { delay: 400 }); await idle(page)
+  await fixture(page); await idle(page)
+  const release = await holdInspections(page)
   const drawer = await details(page, 'Kimi')
-  await drawer.locator('summary').filter({ hasText: '模型发现' }).click()
+  const models = drawer.locator('summary').filter({ hasText: '模型发现' })
+  await models.click()
+  await expect(models).toContainText('查询中')
   await drawer.locator('summary').filter({ hasText: '额度查询' }).click()
+  release()
   await expect(drawer.locator('.model-list')).toContainText('fixture-opus')
   await expect(drawer.locator('.subscription-quota-values').first()).toContainText('30')
   await expect.poll(() => page.evaluate(() => (window as any).__fixture.calls.filter((call: any) => call.cmd === 'inspect_provider' && call.args.name === 'Kimi' && ['models', 'quota'].includes(call.args.task)).map((call: any) => call.args.task).sort())).toEqual(['models', 'quota'])
@@ -307,24 +322,28 @@ test('Claude 额度设置仍可保存，目标可应用并查看配置详情', a
 })
 
 test('启动旧请求不会在编辑 Provider 后恢复旧状态', async ({ page }) => {
-  await fixture(page, { delay: 1800 })
+  const release = await holdInspections(page)
+  await fixture(page)
   const drawer = await details(page, 'Kimi')
   await drawer.getByRole('button', { name: '编辑 Provider', exact: true }).click()
   await page.getByRole('dialog').getByLabel('名称', { exact: true }).fill('Kimi new')
   await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click()
-  await idle(page)
   const updated = codex(page).locator('.provider-card').filter({ has: page.getByRole('button', { name: 'Kimi new', exact: true }) })
+  await expect(updated).toBeVisible()
+  release()
+  await idle(page)
   await expect(updated).toHaveClass(/connection-idle/)
   await expect(updated.getByRole('img', { name: '尚未检查', exact: true })).toBeVisible()
 })
 
 test('停止批量队列保留已开始任务且不取消应用选择', async ({ page }) => {
   await fixture(page); await idle(page)
-  await page.evaluate(() => { (window as any).__fixture.delay = 1200 })
+  const release = await holdInspections(page)
   const panel = codex(page)
   await panel.getByRole('button', { name: '全选', exact: true }).click()
   await panel.getByRole('button', { name: '全部检查', exact: true }).click()
   await panel.getByRole('button', { name: '停止', exact: true }).click()
+  release()
   await expect(panel.getByRole('status')).toContainText('已取消 6')
   await expect(panel.getByRole('button', { name: '全部检查', exact: true })).toBeEnabled()
 })
@@ -426,7 +445,8 @@ test('数据目录可选择并自动识别，切换即时刷新且重启保持',
 })
 
 test('无法识别的目录需确认备份后初始化', async ({ page }) => {
-  await fixture(page, { delay: 500, count: 10 })
+  const release = await holdInspections(page)
+  await fixture(page, { count: 10 })
   await page.getByRole('button', { name: '数据目录设置' }).click()
   const dialog = page.getByRole('dialog')
   await page.evaluate(() => { (window as any).__fixture.failDirectory = true })
@@ -434,6 +454,7 @@ test('无法识别的目录需确认备份后初始化', async ({ page }) => {
   await expect(dialog).toContainText('目录包含无法识别的内容，需要备份后初始化')
   await dialog.getByRole('button', { name: '备份并初始化', exact: true }).click()
   await expect(codex(page).locator('.provider-name')).toHaveText(['Saved provider'])
+  release()
   await idle(page)
   await page.getByRole('tab', { name: 'API Probe', exact: true }).click()
   await expect(page.locator('.api-account').filter({ hasText: 'Saved Kimi' })).toBeVisible()
