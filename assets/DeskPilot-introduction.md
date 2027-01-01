@@ -6,6 +6,10 @@ DeskPilot 想尝试的是一种更自然、更从容的协作方式：让智能�
 
 项目地址：[https://github.com/Graygoo7529/DeskToolkit/tree/main/DeskPilot](https://github.com/Graygoo7529/DeskToolkit/tree/main/DeskPilot)
 
+下面这段演示串联了 DeskPilot 一次完整的日常协作：面对一页拿不准的课程实验参数，直接开口请副驾帮忙核对并设置——副驾先在后台查阅本地课程讲义，确认推荐配置后在网页对应位置标出 `① → ② → ③` 修改要点，再分步骤开启开关、填入随机种子，完成后自然开口向你反馈。
+
+![DeskPilot 全局协作演示：看屏语音交流、后台核对本地讲义、屏幕分步标注与自动完成参数设置](04-overall-demo.gif)
+
 ---
 
 ## 一、从“轮流收发消息”到连续的边看边聊
