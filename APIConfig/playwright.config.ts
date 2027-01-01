@@ -5,7 +5,8 @@ const isCI = Boolean(process.env.CI)
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
-  workers: isCI ? 2 : 3,
+  // Avoid concurrent Edge cold starts on the Windows runner.
+  workers: isCI ? 1 : 3,
   use: {
     browserName: 'chromium',
     channel: 'msedge',

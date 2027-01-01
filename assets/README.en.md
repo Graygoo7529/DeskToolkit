@@ -107,7 +107,13 @@ pnpm tauri build
 
 If PowerShell blocks `pnpm.ps1`, use `pnpm.cmd` instead. Build outputs are stored in the project's `src-tauri/target/release/` directory, with installers under `src-tauri/target/release/bundle/`. Dependency caches in `target` can be cleared; keep the `.exe` files and installers you intend to distribute.
 
-GitHub Actions runs a combination of frontend builds, interaction tests, Rust formatting checks, and Rust tests for the configured projects. See [.github/workflows/ci.yml](../.github/workflows/ci.yml) for the exact checks. APIConfig's Rust query tests use local mock servers and do not connect to real providers. The [APIConfig README (Chinese)](../APIConfig/README.md) also explains the Windows socket handling used by these tests.
+GitHub Actions checks affected projects on pull requests and pushes to `main`. Documentation, demo images, and licenses alone do not trigger CI.
+
+- Each affected app runs its frontend build and available frontend tests. Changes to `ui/` select DeskTodo, DeskAuth, and APIConfig.
+- Changes to an app's `src-tauri/` also run Rust formatting and tests, plus Clippy for DeskPilot and DeskAuth. Changes to `APIConfig/definitions/` also trigger APIConfig's Rust checks.
+- Use **Actions → CI → Run workflow** for a full check before a release. Tag pushes, CI changes, and missing comparison bases also run all checks.
+
+See the [workflow](../.github/workflows/ci.yml) and [project selection script](../.github/ci-matrix.mjs). APIConfig's Rust query tests use local mock servers and do not connect to real providers. The [APIConfig README (Chinese)](../APIConfig/README.md) also explains the Windows socket handling used by these tests.
 
 ## About DeskToolkit
 

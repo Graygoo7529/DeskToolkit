@@ -117,7 +117,13 @@ pnpm tauri build
 
 PowerShell 如果限制 `pnpm.ps1`，可以使用 `pnpm.cmd`。构建产物位于项目的 `src-tauri/target/release/` 目录，安装包位于其中的 `bundle/` 目录。
 
-各项目的 GitHub Actions 会按项目执行前端构建、交互测试、Rust 格式检查和 Rust 测试，具体组合见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。APIConfig 的 Rust 查询测试只访问本地模拟服务，不会连接真实 Provider；Windows 下的 socket 兼容处理说明见 [APIConfig README](APIConfig/README.md)。
+GitHub Actions 在 PR 和推送到 `main` 时按改动范围检查。只改文档、介绍图片或许可证时不运行 CI。
+
+- 受影响的工具运行前端构建和已有的前端测试。共享 `ui/` 改动会检查 DeskTodo、DeskAuth 和 APIConfig。
+- 改动 `src-tauri/` 时，该工具还会运行 Rust 格式检查和测试，DeskPilot、DeskAuth 另跑 Clippy。`APIConfig/definitions/` 也会触发 APIConfig 的 Rust 检查。
+- 发布前可在 **Actions → CI → Run workflow** 手动检查全部工具。推送标签、修改 CI 配置或无法确定改动范围时也会全量检查。
+
+具体规则见 [CI 工作流](.github/workflows/ci.yml) 和 [项目选择脚本](.github/ci-matrix.mjs)。APIConfig 的 Rust 查询测试只访问本地模拟服务，不会连接真实 Provider；Windows 下的 socket 兼容处理说明见 [APIConfig README](APIConfig/README.md)。
 
 ## 关于 DeskToolkit
 

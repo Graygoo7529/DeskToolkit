@@ -2,153 +2,84 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['**']
+    paths-ignore: &docs
+      - '**/*.md'
+      - 'docs/**'
+      - 'assets/**'
+      - 'README*.assets/**'
+      - 'LICENSE'
+      - '**/OFL*.txt'
   pull_request:
+    paths-ignore: *docs
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A PR diff covers earlier commits; separate pushes to main may touch different apps.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  desktodo:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: DeskTodo
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      projects: ${{ steps.plan.outputs.projects }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
         with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: DeskTodo/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm test
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+          fetch-depth: 0
+          sparse-checkout: .github
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node .github/ci-matrix.mjs >> "$GITHUB_OUTPUT"
 
-  deskpilot:
+  check:
+    needs: changes
+    if: needs.changes.outputs.projects != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.projects) }}
+    name: ${{ matrix.project }}
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: DeskPilot
+        working-directory: ${{ matrix.project }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            ${{ matrix.project }}
+            ui
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: DeskPilot/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
+          cache-dependency-path: ${{ matrix.project }}/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.project == 'DeskPilot'
+        run: pnpm run test:unit
+      - run: pnpm build
+      - if: matrix.project != 'DeskPilot' && matrix.project != 'DeskFinger'
+        run: pnpm test
+
+      - if: matrix.rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run test:unit
-      - run: pnpm build
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --lib --tests -- -D warnings
-
-  deskauth:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: DeskAuth
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: DeskAuth/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm test
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --lib --tests -- -D warnings
-
-  twofauth:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: 2FAuth
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: 2FAuth/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm test
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
-
-  apiconfig:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: APIConfig
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: APIConfig/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm test
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-
-  deskfinger:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: DeskFinger
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: DeskFinger/pnpm-lock.yaml
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - if: matrix.rust
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - if: matrix.rust
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked ${{ matrix.project != 'APIConfig' && matrix.project != 'DeskFinger' && '--lib' || '' }}
+      - if: matrix.rust && (matrix.project == 'DeskPilot' || matrix.project == 'DeskAuth')
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --lib --tests -- -D warnings
